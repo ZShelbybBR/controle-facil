@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
@@ -17,7 +19,15 @@ export function Layout() {
         {/* Main content */}
         <main className="md:ml-64 p-4 md:p-6 lg:p-8 min-h-screen">
           <div className="max-w-7xl mx-auto">
-            <Outlet />
+            <Suspense
+              fallback={
+                <div className="flex justify-center py-24">
+                  <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
           </div>
         </main>
 

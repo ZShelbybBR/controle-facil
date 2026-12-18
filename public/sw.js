@@ -1,4 +1,4 @@
-const CACHE_NAME = 'controle-facil-v1';
+const CACHE_NAME = 'controle-facil-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -39,6 +39,24 @@ self.addEventListener('fetch', (event) => {
 
   // Skip non-GET requests
   if (request.method !== 'GET') return;
+
+  // Network-first for pages (HTML), so a new deploy is picked up right away
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put('/index.html', responseClone);
+            });
+          }
+          return response;
+        })
+        .catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
 
   // Network-first for API calls (Supabase)
   if (url.pathname.includes('/rest/v1/') || url.pathname.includes('/auth/')) {

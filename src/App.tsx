@@ -1,14 +1,45 @@
+import { lazy, type ComponentType } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/hooks/useAuth';
 import { Layout } from '@/components/layout/Layout';
 import { LoginPage } from '@/pages/LoginPage';
 import { SignupPage } from '@/pages/SignupPage';
-import { DashboardPage } from '@/pages/DashboardPage';
-import { TransactionsPage } from '@/pages/TransactionsPage';
-import { CategoriesPage } from '@/pages/CategoriesPage';
-import { CartoesBancosPage } from '@/pages/CartoesBancosPage';
-import { ReportsPage } from '@/pages/ReportsPage';
-import { SettingsPage } from '@/pages/SettingsPage';
+
+/**
+ * Carrega cada página só quando ela é aberta (o app abre mais rápido).
+ * Se o arquivo da página não existir mais (logo depois de uma
+ * atualização do site), recarrega a página uma vez para pegar a versão nova.
+ */
+function lazyPage<T extends Record<string, unknown>>(loader: () => Promise<T>, name: keyof T) {
+  return lazy(async () => {
+    try {
+      const mod = await loader();
+      sessionStorage.removeItem('cf-chunk-reload');
+      return { default: mod[name] as ComponentType };
+    } catch (err) {
+      if (!sessionStorage.getItem('cf-chunk-reload')) {
+        sessionStorage.setItem('cf-chunk-reload', '1');
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }
+      throw err;
+    }
+  });
+}
+
+const DashboardPage = lazyPage(() => import('@/pages/DashboardPage'), 'DashboardPage');
+const TransactionsPage = lazyPage(() => import('@/pages/TransactionsPage'), 'TransactionsPage');
+const CategoriesPage = lazyPage(() => import('@/pages/CategoriesPage'), 'CategoriesPage');
+const CartoesBancosPage = lazyPage(() => import('@/pages/CartoesBancosPage'), 'CartoesBancosPage');
+const ReportsPage = lazyPage(() => import('@/pages/ReportsPage'), 'ReportsPage');
+const SettingsPage = lazyPage(() => import('@/pages/SettingsPage'), 'SettingsPage');
+const AdminPage = lazyPage(() => import('@/pages/AdminPage'), 'AdminPage');
+
+function AdminRoute({ children }: { children: React.ReactNode }) {
+  const { isAdmin } = useAuth();
+  if (!isAdmin) return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
@@ -69,6 +100,14 @@ function AppRoutes() {
         <Route path="/wallets" element={<CartoesBancosPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route
+          path="/admin"
+          element={
+            <AdminRoute>
+              <AdminPage />
+            </AdminRoute>
+          }
+        />
       </Route>
 
       {/* Catch all */}
@@ -86,5 +125,3 @@ export default function App() {
     </BrowserRouter>
   );
 }
-// force redeploy
-// trigger redeploy 1783563700

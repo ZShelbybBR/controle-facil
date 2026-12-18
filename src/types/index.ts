@@ -105,3 +105,23 @@ export interface DashboardData {
     variablePercentage: number;
   };
 }
+
+export type UserPlan = 'free' | 'premium';
+
+export interface AdminUser {
+  id: string;
+  email: string | null;
+  full_name: string | null;
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  email_confirmed_at: string | null;
+  is_admin: boolean;
+  is_blocked: boolean;
+  blocked_at: string | null;
+  plan: UserPlan;
+  plan_expires_at: string | null;
+  admin_notes: string | null;
+  transactions_count: number;
+  wallets_count: number;
+  last_transaction_at: string | null;
+}
