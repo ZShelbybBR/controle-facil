@@ -6,6 +6,8 @@ import {
   BarChart3,
   LogOut,
   Wallet,
+  Settings,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -18,6 +20,7 @@ const navItems = [
   { to: '/categories', label: 'Categorias', icon: Tag },
   { to: '/wallets', label: 'Cartões e Bancos', icon: Wallet },
   { to: '/reports', label: 'Relatórios', icon: BarChart3 },
+  { to: '/settings', label: 'Configurações', icon: Settings },
 ];
 
 interface SidebarContentProps {
@@ -25,14 +28,17 @@ interface SidebarContentProps {
 }
 
 export function SidebarContent({ onNavigate }: SidebarContentProps) {
-  const { user, signOut } = useAuth();
+  const { user, signOut, isAdmin } = useAuth();
+  const items = isAdmin
+    ? [...navItems, { to: '/admin', label: 'Painel Admin', icon: ShieldCheck }]
+    : navItems;
 
   return (
     <div className="flex flex-col h-full">
       {/* Navigation */}
       <nav className="flex-1 px-3 mt-4">
         <ul className="space-y-1">
-          {navItems.map((item) => (
+          {items.map((item) => (
             <li key={item.to}>
               <NavLink
                 to={item.to}

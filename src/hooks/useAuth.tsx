@@ -1,15 +1,24 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+export const BLOCKED_MESSAGE =
+  'Sua conta está bloqueada. Entre em contato com o suporte para mais informações.';
 
-export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+interface ProfileFlags {
+  is_admin: boolean;
+  is_blocked: boolean;
+  plan: 'free' | 'premium';
+  plan_expires_at: string | null;
+}
 
 interface AuthContextType {
   session: Session | null;
   user: { id: string; email: string; name?: string; avatar_url?: string } | null;
   loading: boolean;
+  isAdmin: boolean;
+  profile: ProfileFlags | null;
+  refreshProfile: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
   signUp: (email: string, password: string) => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
@@ -20,6 +29,9 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<ProfileFlags | null>(null);
+  // id do usuário cujo perfil já foi carregado (evita "piscar" a tela)
+  const [profileFor, setProfileFor] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -34,6 +46,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
+  const userId = session?.user?.id;
+
+  const loadProfile = useCallback(async (id: string) => {
+    // select('*') para não quebrar se o script supabase-admin.sql ainda não foi rodado
+    const { data } = await supabase.from('profiles').select('*').eq('id', id).maybeSingle();
+    const flags: ProfileFlags = {
+      is_admin: data?.is_admin === true,
+      is_blocked: data?.is_blocked === true,
+      plan: data?.plan === 'premium' ? 'premium' : 'free',
+      plan_expires_at: data?.plan_expires_at ?? null,
+    };
+    if (flags.is_blocked) {
+      sessionStorage.setItem('cf-auth-message', BLOCKED_MESSAGE);
+      setProfile(null);
+      await supabase.auth.signOut();
+      return;
+    }
+    setProfile(flags);
+    setProfileFor(id);
+  }, []);
+
+  useEffect(() => {
+    if (!userId) {
+      setProfile(null);
+      setProfileFor(null);
+      return;
+    }
+    loadProfile(userId).catch(() => {
+      // se falhar, segue como usuário comum
+      setProfileFor(userId);
+    });
+  }, [userId, loadProfile]);
+
+  const profileLoading = !!userId && profileFor !== userId;
+
+  const refreshProfile = useCallback(async () => {
+    if (userId) await loadProfile(userId);
+  }, [userId, loadProfile]);
+
   const user = session?.user
     ? {
         id: session.user.id,
@@ -45,7 +96,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error?.message };
+    if (error) {
+      // Conta banida pelo painel admin
+      if (/banned/i.test(error.message)) return { error: BLOCKED_MESSAGE };
+      return { error: error.message };
+    }
+    return {};
   };
 
   const signUp = async (email: string, password: string) => {
@@ -58,7 +114,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session, user, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{
+        session,
+        user,
+        loading: loading || profileLoading,
+        isAdmin: profile?.is_admin === true,
+        profile,
+        refreshProfile,
+        signIn,
+        signUp,
+        signOut,
+      }}>
       {children}
     </AuthContext.Provider>
   );

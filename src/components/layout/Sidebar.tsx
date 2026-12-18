@@ -7,6 +7,7 @@ import {
   LogOut,
   Settings,
   Wallet,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { ThemeToggle } from './ThemeToggle';
@@ -24,7 +25,10 @@ const navItems = [
 ];
 
 export function Sidebar() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, isAdmin } = useAuth();
+  const items = isAdmin
+    ? [...navItems, { to: '/admin', label: 'Painel Admin', icon: ShieldCheck }]
+    : navItems;
 
   return (
     <aside className="hidden md:flex flex-col w-64 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-800 text-white h-screen fixed left-0 top-0 z-40 shadow-xl shadow-slate-900/50">
@@ -44,7 +48,7 @@ export function Sidebar() {
           Menu
         </p>
         <ul className="space-y-0.5">
-          {navItems.map((item) => (
+          {items.map((item) => (
             <li key={item.to}>
               <NavLink
                 to={item.to}
