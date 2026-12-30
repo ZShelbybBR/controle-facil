@@ -41,7 +41,9 @@ export function usePlan(userId: string | undefined) {
 
       if (error) throw error;
 
-      const planType = data?.plan_type || 'free';
+      // an expired paid plan falls back to free
+      const expired = !!data?.plan_expires_at && new Date(data.plan_expires_at) < new Date();
+      const planType = expired ? 'free' : data?.plan_type || 'free';
       const limit = PLAN_LIMITS[planType] ?? 10;
 
       // Contar transacoes do mes

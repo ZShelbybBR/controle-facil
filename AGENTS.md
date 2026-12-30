@@ -164,6 +164,11 @@ NÃO voltar para fetch+update direto: dois lançamentos seguidos sobrescreviam u
   Liberado para admin, SQL Editor/service role e chamadas sem login (webhook Lastlink → `admin_update_user_plan`).
 - Painel em `/admin` (AdminPage) usa os RPCs `admin_list_users`, `admin_update_user`, `admin_set_user_blocked`.
 - Bloquear também bane o login no Supabase Auth (`banned_until`).
+- Lastlink → `POST /api/lastlink?key=<segredo>` (api/lastlink.js, função da Vercel) → RPC `lastlink_apply_plan`
+  (migração 013), que confere o sha256 do segredo. Compra/renovação = plano por 35 dias; reembolso/cancelamento = free.
+  Produtos: CA89C4B11 = pro, C9676CB2E = premium. Histórico em `lastlink_events` (só admin lê).
+- `admin_update_user_plan` NÃO pode ser chamada por anon/authenticated (falha corrigida na 013).
+- Plano vencido (`plan_expires_at` no passado) conta como free (usePlan / can_create_transaction).
 
 ### Outras convenções novas
 - Valores em tela sempre com `formatCurrency` (respeita o botão de olho/ocultar valores).
