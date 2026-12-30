@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
@@ -337,6 +338,7 @@ function EmptyState({ message }: { message: string }) {
 // REPORTS PAGE
 // ══════════════════════════════════════════════════════════════════════════════
 export function ReportsPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const {
     transactions,
     loading: transactionsLoading,

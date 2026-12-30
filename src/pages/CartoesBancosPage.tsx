@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useEffect, useMemo } from 'react';
 import { useWallets } from '@/hooks/useWallets';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -24,6 +25,7 @@ function getDefaultIcon(type: string) {
 }
 
 export function CartoesBancosPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const { wallets, loading, error, fetchWallets, createWallet, updateWallet, deleteWallet } = useWallets();
 
   const [dialogOpen, setDialogOpen] = useState(false);

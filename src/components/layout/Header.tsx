@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Menu } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { ThemeToggle } from './ThemeToggle';
+import { PrivacyToggle } from './PrivacyToggle';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-2">
+        <PrivacyToggle className="text-foreground hover:bg-accent hover:text-accent-foreground" />
         <NotificationBell />
         <ThemeToggle className="text-foreground hover:bg-accent hover:text-accent-foreground" />
         <Avatar size="sm">

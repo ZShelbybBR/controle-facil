@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useEffect, useMemo } from 'react';
 import { useScheduledTransactions } from '@/hooks/useScheduledTransactions';
 import { useTransactions } from '@/hooks/useTransactions';
@@ -16,6 +17,7 @@ import type { ScheduledTransaction } from '@/types';
 type FilterTab = 'all' | 'pending' | 'paid' | 'recurring' | 'single';
 
 export default function ScheduledTransactionsPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const {
     schedules, payments, loading, refreshAll, createSchedule, updateSchedule,
     paySchedule, deleteSchedule, getPaymentStatus,

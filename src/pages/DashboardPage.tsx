@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { Link } from 'react-router-dom';
 import { useState, useMemo, useEffect } from 'react';
 import {
@@ -56,6 +57,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { useScheduledTransactions } from '@/hooks/useScheduledTransactions';
 import { walletTotals } from '@/lib/wallets';
 import { PayCreditBillDialog } from '@/components/wallets/PayCreditBillDialog';
+import { PrivacyToggle } from '@/components/layout/PrivacyToggle';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -142,6 +144,7 @@ function SkeletonTransactionList() {
 }
 
 export function DashboardPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const { user } = useAuth();
   const {
     monthlyStats,
@@ -320,9 +323,12 @@ export function DashboardPage() {
 
       {/* Welcome header */}
       <div className="animate-slide-up" style={{ animationDelay: '0.05s' }}>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Olá, {userName}! 👋
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight">
+            Olá, {userName}! 👋
+          </h1>
+          <PrivacyToggle className="text-muted-foreground hover:bg-accent hover:text-foreground" />
+        </div>
         <p className="text-muted-foreground flex items-center gap-1.5 mt-1">
           <CalendarDays className="h-4 w-4" />
           {today}

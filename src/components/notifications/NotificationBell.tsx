@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useEffect, useCallback } from 'react';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useCategories } from '@/hooks/useCategories';
@@ -35,6 +36,7 @@ function generateId(): string {
 }
 
 export function NotificationBell() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const { categoryBreakdown, loading: dashboardLoading } = useDashboard();
   const { categories, fetchCategories } = useCategories();
   const { goals, fetchGoals } = useGoals();

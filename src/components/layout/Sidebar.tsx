@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/hooks/useAuth';
 import { useSWUpdate } from '@/hooks/useSWUpdate';
 import { ThemeToggle } from './ThemeToggle';
+import { PrivacyToggle } from './PrivacyToggle';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -98,6 +99,7 @@ export function Sidebar() {
             Tema
           </span>
           <div className="flex items-center gap-1">
+            <PrivacyToggle />
             <NotificationBell />
             <ThemeToggle />
           </div>

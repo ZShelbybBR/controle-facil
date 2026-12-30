@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useEffect } from 'react';
 import { useCategories } from '@/hooks/useCategories';
 import { useTransactions } from '@/hooks/useTransactions';
@@ -37,6 +38,7 @@ function isDefaultCategory(name: string) {
 }
 
 export function CategoriesPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const { categories, loading, error, fetchCategories, createCategory, updateCategory, deleteCategory } = useCategories();
   const { transactions, fetchTransactions } = useTransactions();
   const [dialogOpen, setDialogOpen] = useState(false);

@@ -1,3 +1,4 @@
+import { usePrivacy } from '@/hooks/usePrivacy';
 import { useState, useEffect, useCallback } from 'react';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
@@ -53,6 +54,7 @@ function formatMonthLabel(month: string): string {
 /* ─── main component ─── */
 
 export function TransactionsPage() {
+  usePrivacy(); // re-render when the eye button hides/shows values
   const {
     transactions,
     loading,
