@@ -54,6 +54,8 @@ import { TransactionForm } from '@/components/transactions/TransactionForm';
 import type { TransactionFormData } from '@/components/transactions/TransactionForm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useScheduledTransactions } from '@/hooks/useScheduledTransactions';
+import { walletTotals } from '@/lib/wallets';
+import { PayCreditBillDialog } from '@/components/wallets/PayCreditBillDialog';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -196,18 +198,11 @@ export function DashboardPage() {
     return progress;
   }, [recentTransactions]);
 
-  const bankBalance = useMemo(
-    () => wallets.filter((w) => w.type !== 'credit_card' && w.type !== 'debit_card').reduce((sum, w) => sum + (w.balance || 0), 0),
-    [wallets],
-  );
-  const cardBillBalance = useMemo(
-    () => wallets.filter((w) => w.type === 'credit_card').reduce((sum, w) => sum + (w.balance || 0), 0),
-    [wallets],
-  );
-  const totalCreditLimit = useMemo(
-    () => wallets.filter((w) => w.type === 'credit_card').reduce((sum, w) => sum + (w.credit_limit || 0), 0),
-    [wallets],
-  );
+  // Accounts (incl. debit card) vs credit cards (bill + available limit)
+  const totals = useMemo(() => walletTotals(wallets), [wallets]);
+  const bankBalance = totals.accountsBalance;
+  const [payBillOpen, setPayBillOpen] = useState(false);
+
   function openQuickAdd(type: 'income' | 'expense') {
     if (!canCreateTransaction) return;
     setDialogType(type);
@@ -402,23 +397,44 @@ export function DashboardPage() {
               </CardContent>
             </Card>
 
-            {/* Fatura do Cartão (saldo negativo = dívida acumulada) */}
+            {/* Cartões de crédito: fatura atual + limite disponível (separado do saldo das contas) */}
             <Card className="group hover:shadow-lg hover:shadow-red-500/5 hover:-translate-y-0.5 transition-all duration-300 animate-slide-up" style={{ animationDelay: '0.12s' }}>
               <CardContent className="pt-6">
                 <div className="flex items-center justify-between">
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium text-muted-foreground">{cardBillBalance === 0 ? 'Limite Disponível' : 'Fatura do Cartão'}</p>
-                    <p className={`text-2xl font-bold number-transition ${cardBillBalance === 0 ? 'text-green-600' : (cardBillBalance < 0 ? 'text-red-600' : 'text-green-600')}`}>
-                      {cardBillBalance === 0 ? formatCurrency(totalCreditLimit) : formatCurrency(cardBillBalance)}
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-sm font-medium text-muted-foreground">Fatura dos Cartões</p>
+                    <p className={`text-2xl font-bold number-transition ${totals.cardsBill > 0 ? 'text-red-600' : 'text-green-600'}`}>
+                      {formatCurrency(totals.cardsBill)}
                     </p>
                   </div>
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-lg shadow-red-500/25 group-hover:scale-110 transition-transform duration-300">
+                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-lg shadow-red-500/25 group-hover:scale-110 transition-transform duration-300 shrink-0">
                     <CreditCard className="h-6 w-6 text-white" />
                   </div>
                 </div>
-                <div className="flex items-center gap-1 mt-2">
-                  <span className="text-xs text-red-500">Fatura separada — não desconta das contas</span>
-                </div>
+                {totals.cardsCount === 0 ? (
+                  <Link to="/wallets" className="block mt-2 text-xs text-indigo-500 hover:underline">
+                    Cadastrar cartão de crédito
+                  </Link>
+                ) : (
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {totals.cardsLimit > 0 ? (
+                        <>Limite disponível: <strong className={totals.cardsAvailable < 0 ? 'text-red-600' : 'text-green-600'}>{formatCurrency(totals.cardsAvailable)}</strong></>
+                      ) : (
+                        'Não desconta das contas até pagar'
+                      )}
+                    </span>
+                    {totals.cardsBill > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPayBillOpen(true)}
+                        className="text-xs font-semibold text-amber-600 hover:text-amber-700 hover:underline shrink-0"
+                      >
+                        Pagar fatura
+                      </button>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -805,6 +821,15 @@ export function DashboardPage() {
       )}
 
       {/* Quick-add Dialog */}
+      <PayCreditBillDialog
+        open={payBillOpen}
+        onOpenChange={setPayBillOpen}
+        wallets={wallets}
+        onPaid={async () => {
+          await Promise.all([fetchWallets(), fetchDashboard()]);
+        }}
+      />
+
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>

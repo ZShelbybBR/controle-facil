@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
+import { adjustWalletBalance } from '@/lib/wallets';
 import { useAuth } from '@/hooks/useAuth';
 import { useUploadReceipt } from '@/hooks/useUploadReceipt';
 import { useWallets } from '@/hooks/useWallets';
@@ -155,25 +156,7 @@ export function PayFixedExpenseDialog({
 
       // 2. Atualizar saldo da carteira (se selecionada)
       if (walletId) {
-        const balanceChange = -amountNum;
-
-        const { data: wallet, error: fetchErr } = await supabase
-          .from('wallets')
-          .select('balance')
-          .eq('id', walletId)
-          .single();
-
-        if (fetchErr) throw fetchErr;
-        if (!wallet) throw new Error('Conta não encontrada');
-
-        const newBalance = (wallet.balance || 0) + balanceChange;
-
-        const { error: updateErr } = await supabase
-          .from('wallets')
-          .update({ balance: newBalance })
-          .eq('id', walletId);
-
-        if (updateErr) throw updateErr;
+        await adjustWalletBalance(walletId, -amountNum);
       }
 
       // 3. Registrar o pagamento fixo

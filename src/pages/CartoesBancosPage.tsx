@@ -3,6 +3,8 @@ import { useWallets } from '@/hooks/useWallets';
 import { formatCurrency, cn } from '@/lib/utils';
 import { WALLET_TYPES, WALLET_COLORS } from '@/lib/constants';
 import type { Wallet } from '@/types';
+import { creditCardInfo, isCreditCard, walletTotals } from '@/lib/wallets';
+import { PayCreditBillDialog } from '@/components/wallets/PayCreditBillDialog';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,7 +16,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Plus, Pencil, Trash2, Loader2, Wallet as WalletIcon, CreditCard } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, Wallet as WalletIcon, CreditCard, AlertTriangle } from 'lucide-react';
 
 function getDefaultIcon(type: string) {
   const found = WALLET_TYPES.find((wt) => wt.value === type);
@@ -37,10 +39,15 @@ export function CartoesBancosPage() {
   const [creditLimit, setCreditLimit] = useState('');
   const [dueDay, setDueDay] = useState('');
 
-  const totalBalance = useMemo(
-    () => wallets.reduce((sum, w) => sum + (w.balance || 0), 0),
-    [wallets],
-  );
+  const totals = useMemo(() => walletTotals(wallets), [wallets]);
+
+  // Pay credit card bill
+  const [payOpen, setPayOpen] = useState(false);
+  const [payCardId, setPayCardId] = useState<string | null>(null);
+  function openPay(cardId: string | null) {
+    setPayCardId(cardId);
+    setPayOpen(true);
+  }
 
   useEffect(() => {
     fetchWallets();
@@ -61,7 +68,9 @@ export function CartoesBancosPage() {
     setEditingWallet(wallet);
     setName(wallet.name);
     setType(wallet.type);
-    setBalance(wallet.balance?.toString() ?? '');
+    // Credit card: the field is the current bill (positive); balance is stored as −bill
+    const fieldValue = isCreditCard(wallet) ? -(wallet.balance || 0) : wallet.balance || 0;
+    setBalance(fieldValue ? fieldValue.toString().replace('.', ',') : '');
     setColor(wallet.color || WALLET_COLORS[0]);
     setCreditLimit(wallet.credit_limit?.toString() ?? '');
     setDueDay(wallet.due_day?.toString() ?? '');
@@ -76,7 +85,8 @@ export function CartoesBancosPage() {
       const payload = {
         name: name.trim(),
         type: type as Wallet['type'],
-        balance: parseFloat(balance.replace(',', '.')) || 0,
+        // Credit card: user types the current bill (what was already spent) → stored negative
+        balance: (type === 'credit_card' ? -1 : 1) * (parseFloat(balance.replace(',', '.')) || 0),
         color,
         icon: getDefaultIcon(type),
         is_active: true,
@@ -139,31 +149,53 @@ export function CartoesBancosPage() {
         </div>
       )}
 
-      {/* Total Balance Summary */}
+      {/* Totals: accounts vs credit cards */}
       {wallets.length > 0 && (
-        <Card className="bg-gradient-to-br from-indigo-500 to-violet-600 text-white border-0 shadow-lg shadow-indigo-500/20">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="h-12 w-12 rounded-2xl bg-white/20 flex items-center justify-center">
-                  <WalletIcon className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-sm text-indigo-100">Saldo Total</p>
-                  <p className={cn('text-2xl font-bold', totalBalance >= 0 ? 'text-white' : 'text-red-200')}>
-                    {formatCurrency(totalBalance)}
-                  </p>
-                </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card className="bg-gradient-to-br from-indigo-500 to-violet-600 text-white border-0 shadow-lg shadow-indigo-500/20">
+            <CardContent className="p-6 flex items-center gap-3">
+              <div className="h-12 w-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                <WalletIcon className="h-6 w-6" />
               </div>
-              <div className="text-right">
-                <p className="text-sm text-indigo-100">{wallets.length} conta{wallets.length !== 1 ? 's' : ''}</p>
-                <p className="text-xs text-indigo-200">
-                  {wallets.filter((w) => w.balance >= 0).length} positiva{wallets.filter((w) => w.balance >= 0).length !== 1 ? 's' : ''} · {wallets.filter((w) => w.balance < 0).length} negativa{wallets.filter((w) => w.balance < 0).length !== 1 ? 's' : ''}
+              <div>
+                <p className="text-sm text-indigo-100">Saldo em contas</p>
+                <p className={cn('text-2xl font-bold', totals.accountsBalance >= 0 ? 'text-white' : 'text-red-200')}>
+                  {formatCurrency(totals.accountsBalance)}
                 </p>
+                <p className="text-xs text-indigo-200">Dinheiro disponível (sem contar cartões de crédito)</p>
               </div>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+
+          {totals.cardsCount > 0 && (
+            <Card className="border-red-200 dark:border-red-900/40">
+              <CardContent className="p-6 flex items-center gap-3">
+                <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-red-500 to-rose-600 text-white flex items-center justify-center shrink-0">
+                  <CreditCard className="h-6 w-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-muted-foreground">Fatura dos cartões</p>
+                  <p className={cn('text-2xl font-bold', totals.cardsBill > 0 ? 'text-red-600' : 'text-green-600')}>
+                    {formatCurrency(totals.cardsBill)}
+                  </p>
+                  {totals.cardsLimit > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Limite disponível: <strong className="text-green-600">{formatCurrency(totals.cardsAvailable)}</strong> de {formatCurrency(totals.cardsLimit)}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => openPay(null)}
+                  disabled={totals.cardsBill <= 0}
+                  className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+                >
+                  Pagar fatura
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+        </div>
       )}
 
       {/* Empty state */}
@@ -185,17 +217,19 @@ export function CartoesBancosPage() {
         </Card>
       )}
 
-      {/* Faturas dos Cartões */}
-      <CreditBillSection wallets={wallets} />
-
-      {/* Faturas dos Cartões */}
-      <PayCreditBillDialog wallets={wallets} />
+      <PayCreditBillDialog
+        open={payOpen}
+        onOpenChange={setPayOpen}
+        wallets={wallets}
+        cardId={payCardId}
+        onPaid={fetchWallets}
+      />
 
       {/* Wallet grid */}
       {wallets.length > 0 && (
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
           {wallets.map((wallet) => (
-            <WalletCard key={wallet.id} wallet={wallet} onEdit={openEdit} onDelete={setDeleteTarget} />
+            <WalletCard key={wallet.id} wallet={wallet} onEdit={openEdit} onDelete={setDeleteTarget} onPay={openPay} />
           ))}
         </div>
       )}
@@ -252,7 +286,9 @@ export function CartoesBancosPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="wallet-balance">Saldo</Label>
+              <Label htmlFor="wallet-balance">
+                {type === 'credit_card' ? 'Fatura atual (quanto já gastou no cartão)' : 'Saldo'}
+              </Label>
               <Input
                 id="wallet-balance"
                 type="text"
@@ -261,6 +297,11 @@ export function CartoesBancosPage() {
                 value={balance}
                 onChange={(e) => setBalance(e.target.value)}
               />
+              {type === 'credit_card' && (
+                <p className="text-xs text-muted-foreground">
+                  Deixe 0 se o cartão está sem fatura. O limite vai no campo abaixo — não coloque o limite aqui.
+                </p>
+              )}
             </div>
 
             {type === 'credit_card' && (
@@ -353,11 +394,14 @@ function WalletCard({
   wallet,
   onEdit,
   onDelete,
+  onPay,
 }: {
   wallet: Wallet;
   onEdit: (w: Wallet) => void;
   onDelete: (w: Wallet) => void;
+  onPay: (cardId: string) => void;
 }) {
+  const card = isCreditCard(wallet) ? creditCardInfo(wallet) : null;
   return (
     <Card className="group hover:shadow-lg transition-all duration-200 border-2 hover:border-indigo-200">
       <CardContent className="p-5">
@@ -377,16 +421,13 @@ function WalletCard({
               <p className="text-xs text-muted-foreground mt-0.5">
                 {WALLET_TYPES.find((wt) => wt.value === wallet.type)?.label ?? wallet.type}
               </p>
-              {wallet.type === 'credit_card' && (
-                <div className="text-[10px] text-muted-foreground mt-0.5 space-y-0.5">
-                  <p>Limite: R$ {wallet.credit_limit?.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) || '—'}</p>
-                  <p>Vencimento: dia {wallet.due_day || 10}</p>
-                </div>
+              {card && (
+                <p className="text-[11px] text-muted-foreground mt-0.5">Vence dia {wallet.due_day || 10}</p>
               )}
             </div>
           </div>
 
-          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="flex gap-1 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
             <Button
               variant="ghost"
               size="icon"
@@ -406,163 +447,59 @@ function WalletCard({
           </div>
         </div>
 
-        <div className="mt-4 pt-4 border-t">
-          <p className="text-xs text-muted-foreground">Saldo</p>
-          <p className={cn('text-xl font-bold', wallet.balance >= 0 ? 'text-green-600' : 'text-red-600')}>
-            {formatCurrency(wallet.balance)}
-          </p>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-/* ─── Faturas dos Cartões (simples) ─── */
-function CreditBillSection({ wallets }: { wallets: Wallet[] }) {
-  const cardWallets = wallets.filter((w) => w.type === 'credit_card' && w.is_active);
-  if (cardWallets.length === 0) return null;
-
-  const handlePayClick = (w: Wallet, amount: number) => {
-    alert(`Pagar fatura de ${w.name}: R$ ${formatCurrency(amount)}\n(Pagamento simplificado — selecione uma conta bancária)`);
-  };
-
-  return (
-    <Card className="border-amber-300 dark:border-amber-800/30">
-      <CardContent className="p-5">
-        <h3 className="text-base font-semibold mb-3 flex items-center gap-2">
-          <CreditCard className="h-5 w-5 text-amber-600" />
-          Faturas dos Cartões
-        </h3>
-        <div className="space-y-3">
-          {cardWallets.map((w) => {
-            const balance = w.balance || 0;
-            const isPending = balance < 0;
-            return (
-              <div key={w.id} className="flex items-center justify-between rounded-lg border border-border/60 px-4 py-3 bg-background">
-                <div className="min-w-0">
-                  <p className="font-medium text-sm truncate">{w.name}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">Vencimento: dia {w.due_day || 10}</p>
-                  <p className={`text-sm font-bold mt-1 ${isPending ? 'text-red-600' : 'text-green-600'}`}>
-                    {isPending ? `Fatura: -${formatCurrency(Math.abs(balance))}` : 'Sem dívidas'}
-                  </p>
-                </div>
-                <div className="flex gap-2 shrink-0 ml-3">
-                  <Button size="sm" variant="outline" onClick={() => handlePayClick(w, Math.abs(balance))} disabled={balance >= 0}>
-                    Pagar
-                  </Button>
-                </div>
+        {card ? (
+          <div className="mt-4 pt-4 border-t space-y-3">
+            <div className="flex items-end justify-between gap-2">
+              <div>
+                <p className="text-xs text-muted-foreground">Fatura atual</p>
+                <p className={cn('text-xl font-bold', card.bill > 0 ? 'text-red-600' : 'text-green-600')}>
+                  {formatCurrency(card.bill)}
+                </p>
               </div>
-            );
-          })}
-        </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onPay(wallet.id)}
+                disabled={card.bill <= 0}
+                className="text-amber-700 border-amber-300 hover:bg-amber-50 dark:text-amber-400 dark:border-amber-800 dark:hover:bg-amber-950/40"
+              >
+                Pagar fatura
+              </Button>
+            </div>
+            {card.limit > 0 ? (
+              <div className="space-y-1">
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className={cn('h-full rounded-full', card.usedPercent >= 90 ? 'bg-red-500' : card.usedPercent >= 70 ? 'bg-amber-500' : 'bg-green-500')}
+                    style={{ width: `${card.usedPercent}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Disponível <strong className={card.available < 0 ? 'text-red-600' : 'text-green-600'}>{formatCurrency(card.available)}</strong> de {formatCurrency(card.limit)}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Sem limite cadastrado — edite o cartão para informar.</p>
+            )}
+            {card.credit > 0 && card.limit === 0 && (
+              <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 rounded-md px-2 py-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                Parece que o limite foi cadastrado como saldo. Toque em editar e informe o limite e a fatura atual.
+              </p>
+            )}
+            {card.credit > 0 && card.limit > 0 && (
+              <p className="text-xs text-green-600">Crédito a seu favor: {formatCurrency(card.credit)}</p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 pt-4 border-t">
+            <p className="text-xs text-muted-foreground">Saldo</p>
+            <p className={cn('text-xl font-bold', wallet.balance >= 0 ? 'text-green-600' : 'text-red-600')}>
+              {formatCurrency(wallet.balance)}
+            </p>
+          </div>
+        )}
       </CardContent>
     </Card>
-  );
-}
-
-
-
-/* ─── Pay Credit Bill Dialog ─── */
-function PayCreditBillDialog({ wallets }: { wallets: Wallet[] }) {
-  const { wallets: bankWallets, fetchWallets: fetchBankWallets, updateWallet } = useWallets();
-  const [open, setOpen] = useState(false);
-  const [targetCard, setTargetCard] = useState<Wallet | null>(null);
-  const [selectedBank, setSelectedBank] = useState<string | null>(null);
-  const [amount, setAmount] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const cardWallets = wallets.filter((w) => w.type === 'credit_card' && w.is_active && (w.balance || 0) < 0);
-  const bankAccounts = bankWallets.filter((w) => w.is_active && w.type !== 'credit_card');
-
-  useEffect(() => { if (open) fetchBankWallets(); }, [open, fetchBankWallets]);
-
-  const handlePay = async () => {
-    if (!targetCard || !selectedBank || !amount) return;
-    setSaving(true);
-    try {
-      const amountNum = parseFloat(amount.replace(',', '.')) || 0;
-      const bankWallet = bankAccounts.find((w) => w.id === selectedBank);
-      const cardNewBalance = (targetCard.balance || 0) + amountNum;
-      await updateWallet(targetCard.id, { balance: cardNewBalance });
-      if (bankWallet) {
-        const bankNewBalance = (bankWallet.balance || 0) - amountNum;
-        await updateWallet(bankWallet.id, { balance: bankNewBalance });
-      }
-      alert(`Fatura de ${targetCard.name} paga: R$ ${formatCurrency(amountNum)}\n(Saldo debitado de: ${bankWallet?.name || 'conta selecionada'})`);
-      setOpen(false);
-      setTargetCard(null);
-      setSelectedBank(null);
-      setAmount('');
-    } catch (err: any) {
-      console.error('Erro ao pagar fatura:', err);
-      alert('Erro ao pagar fatura: ' + (err?.message || err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <>
-      <Button onClick={() => setOpen(true)} className="w-full bg-amber-600 hover:bg-amber-700 gap-2" disabled={cardWallets.length === 0}>
-        💳 Pagar Fatura do Cartão
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Pagar Fatura do Cartão</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>Cartão com fatura pendente</Label>
-              <select
-                value={targetCard?.id || ''}
-                onChange={(e) => {
-                  const card = wallets.find((w) => w.id === e.target.value);
-                  setTargetCard(card || null);
-                  setAmount(Math.abs(card?.balance || 0).toString());
-                }}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              >
-                <option value="">— Selecione —</option>
-                {cardWallets.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} (Fatura: -{formatCurrency(Math.abs(w.balance || 0))})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="pay-amount">Valor a pagar</Label>
-              <Input id="pay-amount" type="text" inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Conta bancária para debitar</Label>
-              <select
-                value={selectedBank || ''}
-                onChange={(e) => setSelectedBank(e.target.value || null)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              >
-                <option value="">— Selecione a conta —</option>
-                {bankAccounts.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({formatCurrency(w.balance || 0)})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-              <Button
-                onClick={handlePay}
-                disabled={!targetCard || !selectedBank || !amount || saving}
-                className="bg-amber-600 hover:bg-amber-700"
-              >
-                {saving ? 'Pagando...' : `Pagar ${formatCurrency(parseFloat(amount.replace(',', '.')) || 0)}`}
-              </Button>
-            </DialogFooter>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }

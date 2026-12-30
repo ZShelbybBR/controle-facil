@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { adjustWalletBalance } from '@/lib/wallets';
 import type { ScheduledTransaction, PaymentMethod, ReminderType, ScheduleStatus, SchedulePayment } from '@/types';
 
 interface ScheduleFormData {
@@ -120,22 +121,8 @@ export function useScheduledTransactions() {
     }
   }, []);
 
-  const updateWalletBalance = async (walletId: string, amountChange: number) => {
-    // Fetch + update direto (mesmo padrão do useTransactions) — sem RPC que pode travar
-    const { data: wallet } = await supabase
-      .from('wallets')
-      .select('balance')
-      .eq('id', walletId)
-      .single();
-    if (wallet) {
-      const newBalance = (wallet.balance || 0) + amountChange;
-      const { error: upErr } = await supabase
-        .from('wallets')
-        .update({ balance: newBalance })
-        .eq('id', walletId);
-      if (upErr) throw upErr;
-    }
-  };
+  // Atomic balance change; throws on failure (before, a failed read was silently ignored)
+  const updateWalletBalance = adjustWalletBalance;
 
   /**
    * Paga um agendamento com a carteira ESCOLHIDA na hora.

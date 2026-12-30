@@ -6,6 +6,7 @@ import { ReceiptUpload } from '@/components/ui/ReceiptUpload';
 import { useAuth } from '@/hooks/useAuth';
 import { useCategories } from '@/hooks/useCategories';
 import { useWallets } from '@/hooks/useWallets';
+import { creditCardInfo, isCreditCard } from '@/lib/wallets';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { supabase } from '@/lib/supabase';
 import { RECURRING_TYPES } from '@/lib/constants';
@@ -349,7 +350,11 @@ export function TransactionForm({
               .filter((w) => w.is_active)
               .map((wallet) => (
                 <option key={wallet.id} value={wallet.id}>
-                  {wallet.icon} {wallet.name} ({formatCurrency(wallet.balance || 0)})
+                  {wallet.icon} {wallet.name} (
+                  {isCreditCard(wallet)
+                    ? `crédito · disponível ${formatCurrency(creditCardInfo(wallet).available)}`
+                    : formatCurrency(wallet.balance || 0)}
+                  )
                 </option>
               ))
           )}
@@ -367,6 +372,29 @@ export function TransactionForm({
       {/* Vencimento da fatura — só para cartão de crédito */}
       {walletId && wallets.find((w) => w.id === walletId)?.type === 'credit_card' && (
         <div className="space-y-2">
+          {(() => {
+            const card = creditCardInfo(wallets.find((w) => w.id === walletId)!);
+            const value = parseFloat(amount.replace(',', '.')) || 0;
+            // When editing, the original amount is already counted in the bill
+            const alreadyCounted =
+              initialData?.wallet_id === walletId && initialData?.type === 'expense' ? Number(initialData.amount || 0) : 0;
+            const after = card.available + alreadyCounted - (type === 'expense' ? value : -value);
+            return (
+              <div className="rounded-lg bg-muted/60 px-3 py-2 text-xs space-y-0.5">
+                <p>
+                  Fatura atual: <strong className="text-red-600">{formatCurrency(card.bill)}</strong>
+                  {card.limit > 0 && <> · Limite disponível: <strong className="text-green-600">{formatCurrency(card.available)}</strong></>}
+                </p>
+                {card.limit > 0 && value > 0 && (
+                  <p className={after < 0 ? 'text-red-600 font-medium' : 'text-muted-foreground'}>
+                    {after < 0
+                      ? `Atenção: este valor passa do limite em ${formatCurrency(-after)}.`
+                      : `Depois deste lançamento sobram ${formatCurrency(after)} de limite.`}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
           <Label htmlFor="bill_due_date">Vencimento da Fatura</Label>
           <Input
             id="bill_due_date"

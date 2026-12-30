@@ -134,6 +134,7 @@ export function TransactionsPage() {
         date: data.date,
         wallet_id: data.wallet_id || null,
         receipt_url: data.receipt_url ?? null,
+        bill_due_date: data.bill_due_date ?? null,
       };
 
       if (editingTransaction) {
