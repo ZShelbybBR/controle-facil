@@ -224,6 +224,12 @@ export function useDashboard() {
     const fixedVsVariable = computeFixedVsVariable(transactions);
 
     // Recent transactions: last 10 by date
+    const monthStart = startOfMonth(new Date());
+    const monthEnd = endOfMonth(new Date());
+    const monthTransactions = transactions.filter((t) =>
+      isWithinInterval(parseISO(t.date), { start: monthStart, end: monthEnd })
+    );
+
     const recentTransactions = [...transactions]
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 10);
@@ -234,6 +240,7 @@ export function useDashboard() {
       annualStats,
       categoryBreakdown,
       recentTransactions,
+      monthTransactions,
       fixedVsVariable,
     };
   }, [transactions]);

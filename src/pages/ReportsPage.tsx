@@ -630,7 +630,12 @@ export function ReportsPage() {
         {/* Category Filter */}
         <Select value={selectedCategoryId} onValueChange={(v) => setSelectedCategoryId(v ?? 'all')}>
           <SelectTrigger className="w-[200px]">
-            <SelectValue placeholder="Todas as categorias" />
+            <SelectValue placeholder="Todas as categorias">
+              {(v: string | null) => {
+                const cat = expenseCategories.find((c) => c.id === v);
+                return cat ? `${cat.icon} ${cat.name}` : '📋 Todas as categorias';
+              }}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">📋 Todas as categorias</SelectItem>
@@ -669,7 +674,7 @@ export function ReportsPage() {
 
       {/* ── Tabs ───────────────────────────────────────────────────────────── */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as ReportTab)}>
-        <TabsList>
+        <TabsList className="max-w-full overflow-x-auto justify-start">
           <TabsTrigger value="weekly">
             <Calendar className="mr-1 h-4 w-4" />
             Semanal
@@ -945,9 +950,9 @@ export function ReportsPage() {
                     <thead>
                       <tr className="border-b text-left text-muted-foreground">
                         <th className="pb-2 font-medium">Categoria</th>
-                        <th className="pb-2 font-medium text-right">Total</th>
-                        <th className="pb-2 font-medium text-right">Percentual</th>
-                        <th className="pb-2 font-medium w-32">Barra</th>
+                        <th className="pb-2 pl-3 font-medium text-right">Total</th>
+                        <th className="pb-2 pl-3 font-medium text-right">%</th>
+                        <th className="pb-2 font-medium w-32" aria-label="Gráfico" />
                       </tr>
                     </thead>
                     <tbody>

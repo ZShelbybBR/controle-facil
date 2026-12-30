@@ -151,6 +151,7 @@ export function DashboardPage() {
     annualStats,
     categoryBreakdown,
     recentTransactions,
+    monthTransactions,
     loading,
     refresh: fetchDashboard,
   } = useDashboard();
@@ -284,8 +285,8 @@ export function DashboardPage() {
     color: c.category_color,
   }));
 
-  // Get actual transaction count from monthly data
-  const transactionCount = recentTransactions.length;
+  // Number of transactions in the current month
+  const transactionCount = monthTransactions.length;
 
   if (loading) {
     return (
@@ -336,7 +337,7 @@ export function DashboardPage() {
       </div>
 
       {/* Quick-add buttons */}
-      <div className="flex gap-3 animate-slide-up" style={{ animationDelay: '0.08s' }}>
+      <div className="flex flex-wrap gap-3 animate-slide-up" style={{ animationDelay: '0.08s' }}>
         <Button
           onClick={() => openQuickAdd('income')}
           className="flex-1 sm:flex-none bg-green-600 hover:bg-green-700 text-white gap-2 h-11 px-6"
@@ -351,8 +352,8 @@ export function DashboardPage() {
           <Minus className="h-4 w-4" />
           Nova Despesa
         </Button>
-        <Link to="/scheduled">
-          <Button variant="outline" className="gap-2 h-11 px-6 border-indigo-300 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-400 dark:hover:bg-indigo-950">
+        <Link to="/scheduled" className="w-full sm:w-auto">
+          <Button variant="outline" className="w-full sm:w-auto gap-2 h-11 px-6 border-indigo-300 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-400 dark:hover:bg-indigo-950">
             <CalendarDays className="h-4 w-4" />
             Agendamentos
           </Button>
@@ -712,7 +713,7 @@ export function DashboardPage() {
             
             // Calculate spent per category (exclui transações de pagamento)
             const spentMap: Record<string, number> = {};
-            for (const tx of recentTransactions) {
+            for (const tx of monthTransactions) {
               if (tx.type === 'expense' && tx.category_id && !tx.description?.includes('(pagamento mensal)')) {
                 spentMap[tx.category_id] = (spentMap[tx.category_id] || 0) + tx.amount;
               }

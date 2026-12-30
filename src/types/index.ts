@@ -131,6 +131,8 @@ export interface DashboardData {
   annualStats: MonthlyStats[];
   categoryBreakdown: CategoryBreakdown[];
   recentTransactions: Transaction[];
+  /** All transactions dated in the current month */
+  monthTransactions: Transaction[];
   fixedVsVariable: {
     fixed: number;
     variable: number;
