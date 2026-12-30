@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useCategories } from '@/hooks/useCategories';
+import { useTransactions } from '@/hooks/useTransactions';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
+import { formatCurrency } from '@/lib/utils';
 import type { Category } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -36,6 +38,7 @@ function isDefaultCategory(name: string) {
 
 export function CategoriesPage() {
   const { categories, loading, error, fetchCategories, createCategory, updateCategory, deleteCategory } = useCategories();
+  const { transactions, fetchTransactions } = useTransactions();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
@@ -43,11 +46,15 @@ export function CategoriesPage() {
   const [icon, setIcon] = useState('📌');
   const [color, setColor] = useState('#6b7280');
   const [type, setType] = useState<'expense' | 'income'>('expense');
+  const [monthlyBudget, setMonthlyBudget] = useState('');
+  const [isFixed, setIsFixed] = useState(false);
+  const [dueDay, setDueDay] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     fetchCategories();
-  }, [fetchCategories]);
+    fetchTransactions({ period: 'month' });
+  }, [fetchCategories, fetchTransactions]);
 
   function openCreate() {
     setEditingCategory(null);
@@ -55,6 +62,9 @@ export function CategoriesPage() {
     setIcon('📌');
     setColor('#6b7280');
     setType('expense');
+    setMonthlyBudget('');
+    setIsFixed(false);
+    setDueDay('');
     setDialogOpen(true);
   }
 
@@ -64,6 +74,9 @@ export function CategoriesPage() {
     setIcon(cat.icon);
     setColor(cat.color);
     setType(cat.type);
+    setMonthlyBudget(cat.monthly_budget ? String(cat.monthly_budget) : '');
+    setIsFixed(cat.is_fixed_expense ?? false);
+    setDueDay(cat.fixed_due_day ? String(cat.fixed_due_day) : '');
     setDialogOpen(true);
   }
 
@@ -71,10 +84,13 @@ export function CategoriesPage() {
     if (!name.trim()) return;
     setSaving(true);
     try {
+      const budgetValue = monthlyBudget ? parseFloat(monthlyBudget) : null;
+      const dueDayValue = dueDay ? parseInt(dueDay, 10) : null;
+      const payload = { name: name.trim(), icon, color, type, monthly_budget: budgetValue, is_fixed_expense: isFixed, fixed_due_day: dueDayValue };
       if (editingCategory) {
-        await updateCategory(editingCategory.id, { name: name.trim(), icon, color, type });
+        await updateCategory(editingCategory.id, payload);
       } else {
-        await createCategory({ user_id: '', name: name.trim(), icon, color, type });
+        await createCategory({ user_id: '', ...payload });
       }
       setDialogOpen(false);
     } catch {
@@ -94,6 +110,14 @@ export function CategoriesPage() {
       // error handled in hook
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Calculate spent amount per category for current month
+  const categorySpent: Record<string, number> = {};
+  for (const tx of transactions) {
+    if (tx.type === 'expense' && tx.category_id) {
+      categorySpent[tx.category_id] = (categorySpent[tx.category_id] || 0) + tx.amount;
     }
   }
 
@@ -135,7 +159,7 @@ export function CategoriesPage() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {expenseCategories.map((cat) => (
-              <CategoryCard key={cat.id} cat={cat} onEdit={openEdit} onDelete={setDeleteTarget} />
+              <CategoryCard key={cat.id} cat={cat} spent={categorySpent[cat.id] || 0} onEdit={openEdit} onDelete={setDeleteTarget} />
             ))}
           </div>
         )}
@@ -149,7 +173,7 @@ export function CategoriesPage() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {incomeCategories.map((cat) => (
-              <CategoryCard key={cat.id} cat={cat} onEdit={openEdit} onDelete={setDeleteTarget} />
+              <CategoryCard key={cat.id} cat={cat} spent={categorySpent[cat.id] || 0} onEdit={openEdit} onDelete={setDeleteTarget} />
             ))}
           </div>
         )}
@@ -206,6 +230,60 @@ export function CategoriesPage() {
                 </Button>
               </div>
             </div>
+
+            {/* Monthly Budget (only for expense categories) */}
+            {type === 'expense' && (
+              <div className="space-y-2">
+                <Label>Orçamento Mensal (opcional)</Label>
+                <Input
+                  type="number"
+                  placeholder="Ex: 500.00"
+                  value={monthlyBudget}
+                  onChange={(e) => setMonthlyBudget(e.target.value)}
+                  min="0"
+                  step="0.01"
+                />
+                <p className="text-xs text-muted-foreground">Defina um limite mensal para esta categoria</p>
+              </div>
+            )}
+
+            {/* Fixed Expense toggle (only for expense categories) */}
+            {type === 'expense' && (
+              <>
+                <div className="flex items-center gap-3 py-1">
+                  <button
+                    type="button"
+                    onClick={() => { setIsFixed(!isFixed); if (isFixed) setDueDay(''); }}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                      isFixed ? 'bg-amber-500' : 'bg-muted'
+                    }`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      isFixed ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                  <div>
+                    <Label className="cursor-pointer">🔁 Despesa Fixa</Label>
+                    <p className="text-xs text-muted-foreground">Essa despesa se repete todo mês</p>
+                  </div>
+                </div>
+
+                {isFixed && (
+                  <div className="space-y-2 pl-0">
+                    <Label>Dia de Vencimento Mensal</Label>
+                    <Input
+                      type="number"
+                      placeholder="Ex: 15"
+                      value={dueDay}
+                      onChange={(e) => setDueDay(e.target.value)}
+                      min="1"
+                      max="31"
+                    />
+                    <p className="text-xs text-muted-foreground">Todo dia {dueDay || 'X'} de cada mês</p>
+                  </div>
+                )}
+              </>
+            )}
 
             {/* Emoji Picker */}
             <div className="space-y-2">
@@ -290,14 +368,26 @@ export function CategoriesPage() {
 
 function CategoryCard({
   cat,
+  spent,
   onEdit,
   onDelete,
 }: {
   cat: Category;
+  spent: number;
   onEdit: (cat: Category) => void;
   onDelete: (cat: Category) => void;
 }) {
   const isDefault = isDefaultCategory(cat.name);
+  const budget = cat.monthly_budget;
+  const hasBudget = budget && budget > 0;
+  const percentage = hasBudget ? Math.min((spent / budget) * 100, 100) : 0;
+
+  function getBudgetColor() {
+    if (!hasBudget) return '#6b7280';
+    if (percentage >= 90) return '#ef4444'; // red
+    if (percentage >= 70) return '#eab308'; // yellow
+    return '#22c55e'; // green
+  }
 
   return (
     <Card className="group hover:shadow-lg transition-all duration-200 border-2 hover:border-indigo-200">
@@ -326,10 +416,15 @@ function CategoryCard({
                   Padrão
                 </Badge>
               )}
+              {cat.is_fixed_expense && (
+                <Badge variant="outline" className="mt-1 text-[10px] border-amber-300 text-amber-700 bg-amber-50 dark:border-amber-700 dark:text-amber-400 dark:bg-amber-950/30">
+                  🔁 Fixa {cat.fixed_due_day ? `dia ${cat.fixed_due_day}` : ''}
+                </Badge>
+              )}
             </div>
           </div>
 
-          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity opacity-100">
             <Button
               variant="ghost"
               size="icon"
@@ -338,18 +433,32 @@ function CategoryCard({
             >
               <Pencil className="h-3.5 w-3.5" />
             </Button>
-            {!isDefault && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50"
-                onClick={() => onDelete(cat)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50"
+              onClick={() => onDelete(cat)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
           </div>
         </div>
+
+        {/* Budget Progress Bar */}
+        {hasBudget && (
+          <div className="mt-3 space-y-1">
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>{formatCurrency(spent)} / {formatCurrency(budget)}</span>
+              <span style={{ color: getBudgetColor() }}>{percentage.toFixed(0)}%</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{ width: `${percentage}%`, backgroundColor: getBudgetColor() }}
+              />
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

@@ -14,7 +14,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Plus, Pencil, Trash2, Loader2, Wallet as WalletIcon } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, Wallet as WalletIcon, CreditCard } from 'lucide-react';
 
 function getDefaultIcon(type: string) {
   const found = WALLET_TYPES.find((wt) => wt.value === type);
@@ -34,6 +34,8 @@ export function CartoesBancosPage() {
   const [type, setType] = useState<string>('checking');
   const [balance, setBalance] = useState('');
   const [color, setColor] = useState(WALLET_COLORS[0]);
+  const [creditLimit, setCreditLimit] = useState('');
+  const [dueDay, setDueDay] = useState('');
 
   const totalBalance = useMemo(
     () => wallets.reduce((sum, w) => sum + (w.balance || 0), 0),
@@ -50,6 +52,8 @@ export function CartoesBancosPage() {
     setType('checking');
     setBalance('');
     setColor(WALLET_COLORS[0]);
+    setCreditLimit('');
+    setDueDay('');
     setDialogOpen(true);
   }
 
@@ -59,6 +63,8 @@ export function CartoesBancosPage() {
     setType(wallet.type);
     setBalance(wallet.balance?.toString() ?? '');
     setColor(wallet.color || WALLET_COLORS[0]);
+    setCreditLimit(wallet.credit_limit?.toString() ?? '');
+    setDueDay(wallet.due_day?.toString() ?? '');
     setDialogOpen(true);
   }
 
@@ -74,6 +80,10 @@ export function CartoesBancosPage() {
         color,
         icon: getDefaultIcon(type),
         is_active: true,
+        ...(type === 'credit_card' ? {
+          credit_limit: creditLimit ? parseFloat(creditLimit.replace(',', '.')) || 0 : 0,
+          due_day: dueDay ? parseInt(dueDay) || 10 : 10,
+        } : {}),
       };
       if (editingWallet) {
         await updateWallet(editingWallet.id, payload);
@@ -175,6 +185,12 @@ export function CartoesBancosPage() {
         </Card>
       )}
 
+      {/* Faturas dos Cartões */}
+      <CreditBillSection wallets={wallets} />
+
+      {/* Faturas dos Cartões */}
+      <PayCreditBillDialog wallets={wallets} />
+
       {/* Wallet grid */}
       {wallets.length > 0 && (
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -246,6 +262,34 @@ export function CartoesBancosPage() {
                 onChange={(e) => setBalance(e.target.value)}
               />
             </div>
+
+            {type === 'credit_card' && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="credit-limit">Limite do Cartão</Label>
+                  <Input
+                    id="credit-limit"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ex: 5000,00"
+                    value={creditLimit}
+                    onChange={(e) => setCreditLimit(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="due-day">Dia de Vencimento da Fatura</Label>
+                  <Input
+                    id="due-day"
+                    type="number"
+                    min={1}
+                    max={31}
+                    placeholder="Ex: 10"
+                    value={dueDay}
+                    onChange={(e) => setDueDay(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
 
             <div className="space-y-2">
               <Label>Cor</Label>
@@ -333,6 +377,12 @@ function WalletCard({
               <p className="text-xs text-muted-foreground mt-0.5">
                 {WALLET_TYPES.find((wt) => wt.value === wallet.type)?.label ?? wallet.type}
               </p>
+              {wallet.type === 'credit_card' && (
+                <div className="text-[10px] text-muted-foreground mt-0.5 space-y-0.5">
+                  <p>Limite: R$ {wallet.credit_limit?.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) || '—'}</p>
+                  <p>Vencimento: dia {wallet.due_day || 10}</p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -364,5 +414,155 @@ function WalletCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/* ─── Faturas dos Cartões (simples) ─── */
+function CreditBillSection({ wallets }: { wallets: Wallet[] }) {
+  const cardWallets = wallets.filter((w) => w.type === 'credit_card' && w.is_active);
+  if (cardWallets.length === 0) return null;
+
+  const handlePayClick = (w: Wallet, amount: number) => {
+    alert(`Pagar fatura de ${w.name}: R$ ${formatCurrency(amount)}\n(Pagamento simplificado — selecione uma conta bancária)`);
+  };
+
+  return (
+    <Card className="border-amber-300 dark:border-amber-800/30">
+      <CardContent className="p-5">
+        <h3 className="text-base font-semibold mb-3 flex items-center gap-2">
+          <CreditCard className="h-5 w-5 text-amber-600" />
+          Faturas dos Cartões
+        </h3>
+        <div className="space-y-3">
+          {cardWallets.map((w) => {
+            const balance = w.balance || 0;
+            const isPending = balance < 0;
+            return (
+              <div key={w.id} className="flex items-center justify-between rounded-lg border border-border/60 px-4 py-3 bg-background">
+                <div className="min-w-0">
+                  <p className="font-medium text-sm truncate">{w.name}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Vencimento: dia {w.due_day || 10}</p>
+                  <p className={`text-sm font-bold mt-1 ${isPending ? 'text-red-600' : 'text-green-600'}`}>
+                    {isPending ? `Fatura: -${formatCurrency(Math.abs(balance))}` : 'Sem dívidas'}
+                  </p>
+                </div>
+                <div className="flex gap-2 shrink-0 ml-3">
+                  <Button size="sm" variant="outline" onClick={() => handlePayClick(w, Math.abs(balance))} disabled={balance >= 0}>
+                    Pagar
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+
+
+/* ─── Pay Credit Bill Dialog ─── */
+function PayCreditBillDialog({ wallets }: { wallets: Wallet[] }) {
+  const { wallets: bankWallets, fetchWallets: fetchBankWallets, updateWallet } = useWallets();
+  const [open, setOpen] = useState(false);
+  const [targetCard, setTargetCard] = useState<Wallet | null>(null);
+  const [selectedBank, setSelectedBank] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const cardWallets = wallets.filter((w) => w.type === 'credit_card' && w.is_active && (w.balance || 0) < 0);
+  const bankAccounts = bankWallets.filter((w) => w.is_active && w.type !== 'credit_card');
+
+  useEffect(() => { if (open) fetchBankWallets(); }, [open, fetchBankWallets]);
+
+  const handlePay = async () => {
+    if (!targetCard || !selectedBank || !amount) return;
+    setSaving(true);
+    try {
+      const amountNum = parseFloat(amount.replace(',', '.')) || 0;
+      const bankWallet = bankAccounts.find((w) => w.id === selectedBank);
+      const cardNewBalance = (targetCard.balance || 0) + amountNum;
+      await updateWallet(targetCard.id, { balance: cardNewBalance });
+      if (bankWallet) {
+        const bankNewBalance = (bankWallet.balance || 0) - amountNum;
+        await updateWallet(bankWallet.id, { balance: bankNewBalance });
+      }
+      alert(`Fatura de ${targetCard.name} paga: R$ ${formatCurrency(amountNum)}\n(Saldo debitado de: ${bankWallet?.name || 'conta selecionada'})`);
+      setOpen(false);
+      setTargetCard(null);
+      setSelectedBank(null);
+      setAmount('');
+    } catch (err: any) {
+      console.error('Erro ao pagar fatura:', err);
+      alert('Erro ao pagar fatura: ' + (err?.message || err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)} className="w-full bg-amber-600 hover:bg-amber-700 gap-2" disabled={cardWallets.length === 0}>
+        💳 Pagar Fatura do Cartão
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Pagar Fatura do Cartão</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Cartão com fatura pendente</Label>
+              <select
+                value={targetCard?.id || ''}
+                onChange={(e) => {
+                  const card = wallets.find((w) => w.id === e.target.value);
+                  setTargetCard(card || null);
+                  setAmount(Math.abs(card?.balance || 0).toString());
+                }}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">— Selecione —</option>
+                {cardWallets.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} (Fatura: -{formatCurrency(Math.abs(w.balance || 0))})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="pay-amount">Valor a pagar</Label>
+              <Input id="pay-amount" type="text" inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Conta bancária para debitar</Label>
+              <select
+                value={selectedBank || ''}
+                onChange={(e) => setSelectedBank(e.target.value || null)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">— Selecione a conta —</option>
+                {bankAccounts.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} ({formatCurrency(w.balance || 0)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button
+                onClick={handlePay}
+                disabled={!targetCard || !selectedBank || !amount || saving}
+                className="bg-amber-600 hover:bg-amber-700"
+              >
+                {saving ? 'Pagando...' : `Pagar ${formatCurrency(parseFloat(amount.replace(',', '.')) || 0)}`}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

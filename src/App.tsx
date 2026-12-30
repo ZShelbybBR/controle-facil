@@ -9,6 +9,11 @@ import { CategoriesPage } from '@/pages/CategoriesPage';
 import { CartoesBancosPage } from '@/pages/CartoesBancosPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
+import { GuidePage } from '@/pages/GuidePage';
+import { PricingPage } from '@/pages/PricingPage';
+import { TermsPage } from '@/pages/TermsPage';
+import { PrivacyPage } from '@/pages/PrivacyPage';
+import ScheduledTransactionsPage from '@/pages/ScheduledTransactionsPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
@@ -55,6 +60,11 @@ function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
 
+      {/* Public marketing pages */}
+      <Route path="/pricing" element={<PricingPage />} />
+      <Route path="/terms" element={<TermsPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
+
       {/* Protected routes */}
       <Route
         element={
@@ -69,6 +79,8 @@ function AppRoutes() {
         <Route path="/wallets" element={<CartoesBancosPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/scheduled" element={<ScheduledTransactionsPage />} />
+        <Route path="/guide" element={<GuidePage />} />
       </Route>
 
       {/* Catch all */}

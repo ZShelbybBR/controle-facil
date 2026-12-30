@@ -12,6 +12,8 @@ interface AuthContextType {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
   signUp: (email: string, password: string) => Promise<{ error?: string }>;
+  signInWithGoogle: () => Promise<{ error?: string }>;
+  signInWithDrive: () => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
 }
 
@@ -53,12 +55,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: error?.message };
   };
 
+  const signInWithGoogle = async () => {
+    const origin = window.location.origin;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${origin}/dashboard`,
+      },
+    });
+    return { error: error?.message };
+  };
+
+  const signInWithDrive = async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/settings`,
+        scopes: 'https://www.googleapis.com/auth/drive.file',
+      },
+    });
+    return { error: error?.message };
+  };
+
   const signOut = async () => {
     await supabase.auth.signOut();
   };
 
   return (
-    <AuthContext.Provider value={{ session, user, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ session, user, loading, signIn, signUp, signInWithGoogle, signInWithDrive, signOut }}>
       {children}
     </AuthContext.Provider>
   );

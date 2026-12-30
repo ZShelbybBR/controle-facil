@@ -4,13 +4,16 @@ import {
   ArrowLeftRight,
   Tag,
   BarChart3,
-  LogOut,
+  Settings,
   Wallet,
+  BookOpen,
+  Crown,
+  Calendar,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { ThemeToggle } from './ThemeToggle';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 
 const navItems = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -18,67 +21,77 @@ const navItems = [
   { to: '/categories', label: 'Categorias', icon: Tag },
   { to: '/wallets', label: 'Cartões e Bancos', icon: Wallet },
   { to: '/reports', label: 'Relatórios', icon: BarChart3 },
+  { to: '/scheduled', label: 'Agendamentos', icon: Calendar },
+  { to: '/settings', label: 'Configurações', icon: Settings },
+  { to: '/guide', label: 'Guia', icon: BookOpen },
+  { to: '/pricing', label: 'Planos', icon: Crown },
 ];
 
-interface SidebarContentProps {
+interface SidebarMobileContentProps {
   onNavigate?: () => void;
 }
 
-export function SidebarContent({ onNavigate }: SidebarContentProps) {
+export function SidebarMobileContent({ onNavigate }: SidebarMobileContentProps) {
   const { user, signOut } = useAuth();
+
+  const handleClick = () => {
+    onNavigate?.();
+  };
 
   return (
     <div className="flex flex-col h-full">
-      {/* Navigation */}
-      <nav className="flex-1 px-3 mt-4">
-        <ul className="space-y-1">
-          {navItems.map((item) => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                  }`
-                }
-              >
-                <item.icon className="h-5 w-5" />
-                {item.label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </nav>
-
-      {/* User section */}
-      <div className="px-3 pb-4">
-        <Separator className="mb-4" />
-        <div className="flex items-center gap-3 px-3 py-2">
-          <Avatar size="sm">
-            <AvatarImage src={user?.avatar_url} alt={user?.name || user?.email} />
-            <AvatarFallback className="bg-indigo-600 text-white text-xs">
-              {user?.name?.charAt(0).toUpperCase() || user?.email?.charAt(0).toUpperCase() || '?'}
+      {/* User info */}
+      <div className="px-4 py-5 border-b border-gray-200 dark:border-gray-700">
+        <div className="flex items-center gap-3">
+          <Avatar className="h-10 w-10">
+            <AvatarImage src={user?.avatar_url ?? undefined} />
+            <AvatarFallback className="bg-indigo-100 text-indigo-700 text-sm">
+              {user?.email?.charAt(0).toUpperCase() || '?'}
             </AvatarFallback>
           </Avatar>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-foreground truncate">
-              {user?.name || user?.email?.split('@')[0]}
-            </p>
-            <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+          <div className="min-w-0">
+            <p className="text-sm font-medium truncate">{user?.email}</p>
+            <p className="text-xs text-muted-foreground truncate">ControleFácil</p>
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={signOut}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <LogOut className="h-4 w-4" />
-          </Button>
         </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        {navItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            onClick={handleClick}
+            end={item.to === '/dashboard'}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                isActive
+                  ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-400'
+                  : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
+              }`
+            }
+          >
+            <item.icon className="h-4 w-4 flex-shrink-0" />
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
+
+      {/* Bottom actions */}
+      <div className="px-3 py-4 border-t border-gray-200 dark:border-gray-700 space-y-2">
+        <ThemeToggle />
+        {/* Sign Out */}
+        <button
+          onClick={() => { signOut(); handleClick(); }}
+          className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 transition-all"
+        >
+          <LogOut className="h-4 w-4" />
+          Sair
+        </button>
       </div>
     </div>
   );
 }
+
+export const SidebarContent = SidebarMobileContent;

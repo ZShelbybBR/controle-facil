@@ -109,7 +109,7 @@ export async function importBackup(file: File): Promise<{
   let transactionsImported = 0;
 
   for (const tx of data.transactions) {
-    const newCategoryId = categoryMap.get(tx.category_id) ?? tx.category_id;
+    const newCategoryId = tx.category_id ? (categoryMap.get(tx.category_id) ?? tx.category_id) : null;
 
     // Check for duplicate (same user, date, amount, description, category)
     const { data: duplicate } = await supabase
@@ -131,7 +131,8 @@ export async function importBackup(file: File): Promise<{
       amount: tx.amount,
       type: tx.type,
       date: tx.date,
-      recurrence: tx.recurrence,
+      is_recurring: tx.is_recurring,
+      recurring_type: tx.recurring_type,
     });
 
     if (error) throw error;

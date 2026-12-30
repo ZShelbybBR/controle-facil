@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import type { Category } from '@/types';
 
@@ -37,6 +37,11 @@ export function useCategories() {
     }
   }, []);
 
+  // Auto-fetch on mount so any consumer gets categories
+  useEffect(() => {
+    fetchCategories();
+  }, [fetchCategories]);
+
   const createCategory = useCallback(
     async (data: Omit<Category, 'id' | 'created_at'>) => {
       setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -45,9 +50,14 @@ export function useCategories() {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) throw new Error('User not authenticated');
 
+        const insertData = { ...data, user_id: user.id };
+        if (data.monthly_budget !== undefined && data.monthly_budget !== null) {
+          insertData.monthly_budget = data.monthly_budget;
+        }
+
         const { data: newCategory, error } = await supabase
           .from('categories')
-          .insert({ ...data, user_id: user.id })
+          .insert(insertData)
           .select('*')
           .single();
 

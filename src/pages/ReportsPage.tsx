@@ -1,6 +1,9 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
+import { useFixedExpensePayments } from '@/hooks/useFixedExpensePayments';
+import { useScheduledTransactions } from '@/hooks/useScheduledTransactions';
+import { exportTransactionsToCSV } from '@/lib/export';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -38,6 +41,9 @@ import {
   BarChart3,
   PieChart as PieChartIcon,
   Loader2,
+  Recycle,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import {
   startOfWeek,
@@ -82,7 +88,7 @@ const MONTH_NAMES_PT = [
   'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez',
 ];
 
-type ReportTab = 'weekly' | 'monthly' | 'annual';
+type ReportTab = 'weekly' | 'monthly' | 'annual' | 'fixed' | 'schedule';
 
 // ── Helper: get date range for a tab + period ────────────────────────────────
 function getDateRange(tab: ReportTab, referenceDate: Date) {
@@ -101,6 +107,16 @@ function getDateRange(tab: ReportTab, referenceDate: Date) {
       return {
         start: startOfYear(referenceDate),
         end: endOfYear(referenceDate),
+      };
+    case 'fixed':
+      return {
+        start: startOfMonth(referenceDate),
+        end: endOfMonth(referenceDate),
+      };
+    case 'schedule':
+      return {
+        start: startOfMonth(referenceDate),
+        end: endOfMonth(referenceDate),
       };
   }
 }
@@ -159,11 +175,12 @@ function computeCategoryBreakdown(transactions: ReturnType<typeof useTransaction
   for (const t of transactions) {
     if (t.type !== 'expense') continue;
     totalExpenses += t.amount;
-    const existing = categoryMap.get(t.category_id);
+    const catId = t.category_id || 'uncategorized';
+    const existing = categoryMap.get(catId);
     if (existing) {
       existing.total += t.amount;
     } else {
-      categoryMap.set(t.category_id, {
+      categoryMap.set(catId, {
         name: t.category?.name ?? 'Sem categoria',
         icon: t.category?.icon ?? '📋',
         color: t.category?.color ?? '#6B7280',
@@ -223,6 +240,24 @@ function computeAnnualData(transactions: ReturnType<typeof useTransactions>['tra
       balance: income - expense,
     };
   });
+}
+
+// ── Achar comprovante de um pagamento de agendamento (casamento com transação) ──
+function findSchedReceipt(
+  payment: { wallet_id: string | null; amount_paid: number; paid_at: string },
+  transactions: ReturnType<typeof useTransactions>['transactions'],
+): string | null {
+  if (!transactions?.length) return null;
+  const paidDate = parseISO(payment.paid_at);
+  const dateStr = `${paidDate.getFullYear()}-${String(paidDate.getMonth() + 1).padStart(2, '0')}-${String(paidDate.getDate()).padStart(2, '0')}`;
+  const tx = transactions.find(
+    (t) =>
+      t.wallet_id === payment.wallet_id &&
+      t.receipt_url &&
+      Math.abs(Number(t.amount) - Number(payment.amount_paid)) < 0.01 &&
+      t.date === dateStr,
+  );
+  return tx?.receipt_url || null;
 }
 
 // ── CSV Export ───────────────────────────────────────────────────────────────
@@ -313,6 +348,16 @@ export function ReportsPage() {
     fetchCategories,
   } = useCategories();
 
+  const { payments, loading: fepLoading, getPaymentStatus } = useFixedExpensePayments();
+  const {
+    schedules: scheds,
+    payments: schedPayments,
+    loading: schedLoading,
+    getPaymentStatus: getSchedStatus,
+    fetchSchedules,
+    fetchPayments,
+  } = useScheduledTransactions();
+
   const [activeTab, setActiveTab] = useState<ReportTab>('monthly');
   const [referenceDate, setReferenceDate] = useState<Date>(new Date());
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -322,7 +367,9 @@ export function ReportsPage() {
   useEffect(() => {
     fetchTransactions();
     fetchCategories();
-  }, [fetchTransactions, fetchCategories]);
+    fetchSchedules();
+    fetchPayments();
+  }, [fetchTransactions, fetchCategories, fetchSchedules, fetchPayments]);
 
   const loading = transactionsLoading || categoriesLoading;
 
@@ -349,10 +396,11 @@ export function ReportsPage() {
     const seen = new Set<string>();
     const result: Array<{ id: string; name: string; icon: string }> = [];
     for (const t of transactions) {
-      if (t.type === 'expense' && !seen.has(t.category_id)) {
-        seen.add(t.category_id);
+      const catId = t.category_id;
+      if (t.type === 'expense' && catId && !seen.has(catId)) {
+        seen.add(catId);
         result.push({
-          id: t.category_id,
+          id: catId,
           name: t.category?.name ?? 'Sem categoria',
           icon: t.category?.icon ?? '📋',
         });
@@ -373,6 +421,9 @@ export function ReportsPage() {
             return delta > 0 ? addMonths(prev, 1) : subMonths(prev, 1);
           case 'annual':
             return delta > 0 ? addYears(prev, 1) : subYears(prev, 1);
+          case 'fixed':
+          case 'schedule':
+            return delta > 0 ? addMonths(prev, 1) : subMonths(prev, 1);
         }
       });
     },
@@ -391,6 +442,9 @@ export function ReportsPage() {
         return format(referenceDate, 'MMMM yyyy', { locale: ptBR });
       case 'annual':
         return format(referenceDate, 'yyyy');
+      case 'fixed':
+      case 'schedule':
+        return format(referenceDate, 'MMMM yyyy', { locale: ptBR });
     }
   }, [activeTab, referenceDate]);
 
@@ -473,6 +527,15 @@ export function ReportsPage() {
   }, [annualData]);
 
   // ── CSV Export Handlers ───────────────────────────────────────────────────
+  const exportAllCSV = useCallback(() => {
+    const { start, end } = dateRange;
+    exportTransactionsToCSV(transactions, `transacoes-completo-${format(referenceDate, 'yyyy-MM')}`, {
+      dateFrom: start.toISOString().split('T')[0],
+      dateTo: end.toISOString().split('T')[0],
+      categoryId: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    });
+  }, [transactions, dateRange, referenceDate, selectedCategoryId]);
+
   const exportWeeklyCSV = useCallback(() => {
     const data = weeklyData.map((d) => ({
       Dia: d.dayShort,
@@ -517,7 +580,7 @@ export function ReportsPage() {
       exportToPDF({
         transactions: filteredTransactions,
         periodLabel,
-        tab: activeTab,
+        tab: activeTab === 'fixed' || activeTab === 'schedule' ? 'monthly' : activeTab,
         stats: { totalIncome, totalExpense, balance: totalIncome - totalExpense },
         categoryBreakdown: activeTab === 'monthly'
           ? monthlyCategoryData.map((c) => ({
@@ -576,19 +639,30 @@ export function ReportsPage() {
             ))}
           </SelectContent>
         </Select>
-        <Button
-          variant="default"
-          size="sm"
-          onClick={exportPDF}
-          disabled={pdfLoading || filteredTransactions.length === 0}
-        >
-          {pdfLoading ? (
-            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-          ) : (
-            <FileDown className="mr-1 h-4 w-4" />
-          )}
-          Exportar PDF
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={exportAllCSV}
+            disabled={filteredTransactions.length === 0}
+          >
+            <Download className="mr-1 h-4 w-4" />
+            CSV
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            onClick={exportPDF}
+            disabled={pdfLoading || filteredTransactions.length === 0}
+          >
+            {pdfLoading ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : (
+              <FileDown className="mr-1 h-4 w-4" />
+            )}
+            Exportar PDF
+          </Button>
+        </div>
       </div>
 
       {/* ── Tabs ───────────────────────────────────────────────────────────── */}
@@ -605,6 +679,14 @@ export function ReportsPage() {
           <TabsTrigger value="annual">
             <TrendingUp className="mr-1 h-4 w-4" />
             Anual
+          </TabsTrigger>
+          <TabsTrigger value="fixed">
+            <Recycle className="mr-1 h-4 w-4" />
+            Fixas
+          </TabsTrigger>
+          <TabsTrigger value="schedule">
+            <Calendar className="mr-1 h-4 w-4" />
+            Agendamentos
           </TabsTrigger>
         </TabsList>
 
@@ -1064,6 +1146,417 @@ export function ReportsPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* ════════════════════════════════════════════════════════════════════ */}
+        {/* FIXED EXPENSES TAB                                                  */}
+        {/* ════════════════════════════════════════════════════════════════════ */}
+        <TabsContent value="fixed" className="space-y-6">
+          {fepLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <>
+              {/* Resumo do mês */}
+              {(() => {
+                const month = referenceDate.getMonth() + 1;
+                const year = referenceDate.getFullYear();
+                // Categorias fixas do usuário
+                const fixedCats = _categories.filter(
+                  (c) => c.type === 'expense' && c.is_fixed_expense,
+                );
+                let totalGasto = 0;
+                let totalPago = 0;
+                let totalRestante = 0;
+                const rows = fixedCats.map((cat) => {
+                  const gasto = (() => {
+                    let s = 0;
+                    for (const t of transactions) {
+                      if (
+                        t.type === 'expense' &&
+                        t.category_id === cat.id &&
+                        t.date.startsWith(`${year}-${String(month).padStart(2, '0')}`)
+                      ) {
+                        s += t.amount;
+                      }
+                    }
+                    return s;
+                  })();
+                  const status = getPaymentStatus(cat.id, month, year);
+                  totalGasto += gasto;
+                  totalPago += status.totalPaid;
+                  totalRestante += gasto - status.totalPaid;
+                  return { cat, gasto, ...status, remaining: gasto - status.totalPaid };
+                }).filter((r) => r.gasto > 0 || r.payments.length > 0);
+                return (
+                  <div className="space-y-4">
+                    {/* Summary Cards */}
+                    <div className="grid gap-4 grid-cols-3">
+                      <Card>
+                        <CardContent className="pt-6 text-center">
+                          <p className="text-2xl font-bold text-red-600">
+                            {formatCurrency(totalGasto)}
+                          </p>
+                          <p className="text-xs text-muted-foreground">Total do mês</p>
+                        </CardContent>
+                      </Card>
+                      <Card>
+                        <CardContent className="pt-6 text-center">
+                          <p className="text-2xl font-bold text-green-600">
+                            {formatCurrency(totalPago)}
+                          </p>
+                          <p className="text-xs text-muted-foreground">Total pago</p>
+                        </CardContent>
+                      </Card>
+                      <Card>
+                        <CardContent className="pt-6 text-center">
+                          <p className={`text-2xl font-bold ${
+                            totalRestante > 0 ? 'text-amber-600' : 'text-green-600'
+                          }`}>
+                            {formatCurrency(Math.max(totalRestante, 0))}
+                          </p>
+                          <p className="text-xs text-muted-foreground">Restante</p>
+                        </CardContent>
+                      </Card>
+                    </div>
+
+                    {/* Table */}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-base">
+                          <Recycle className="h-4 w-4 inline mr-2" />
+                          Histórico de Pagamentos
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="border-b text-muted-foreground text-xs">
+                                <th className="text-left p-3 font-medium">Categoria</th>
+                                <th className="text-right p-3 font-medium">Valor</th>
+                                <th className="text-right p-3 font-medium">Pago</th>
+                                <th className="text-right p-3 font-medium">Restante</th>
+                                <th className="text-center p-3 font-medium">Status</th>
+                                <th className="text-center p-3 font-medium">Comprovante</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="text-center py-8 text-muted-foreground">
+                                    Nenhuma despesa fixa encontrada neste mês
+                                  </td>
+                                </tr>
+                              ) : (
+                                rows.map((r) => (
+                                  <tr key={r.cat.id} className="border-b last:border-0 hover:bg-muted/50">
+                                    <td className="p-3">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-lg">{r.cat.icon}</span>
+                                        <span className="font-medium">{r.cat.name}</span>
+                                      </div>
+                                    </td>
+                                    <td className="p-3 text-right">{formatCurrency(r.gasto)}</td>
+                                    <td className="p-3 text-right text-green-600">
+                                      {r.totalPaid > 0 ? formatCurrency(r.totalPaid) : '—'}
+                                    </td>
+                                    <td className={`p-3 text-right ${r.remaining > 0 ? 'text-red-600 font-medium' : ''}`}>
+                                      {r.remaining > 0 ? formatCurrency(r.remaining) : '—'}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {r.isFullPaid ? (
+                                        <span className="inline-flex items-center gap-1 text-green-600">
+                                          <CheckCircle2 className="h-4 w-4" /> Paga
+                                        </span>
+                                      ) : r.isPartialPaid ? (
+                                        <span className="inline-flex items-center gap-1 text-amber-600">
+                                          <Clock className="h-4 w-4" /> Parcial
+                                        </span>
+                                      ) : (
+                                        <span className="text-muted-foreground">Pendente</span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {r.lastPayment?.receipt_url ? (
+                                        <a
+                                          href={r.lastPayment.receipt_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline text-xs"
+                                        >
+                                          Ver anexo
+                                        </a>
+                                      ) : (
+                                        <span className="text-muted-foreground">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    {/* Payment History Timeline */}
+                    {payments.length > 0 && (
+                      <Card>
+                        <CardHeader>
+                          <CardTitle className="text-base">Todos os Pagamentos</CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="space-y-3">
+                            {payments.slice(0, 20).map((p) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center gap-3 py-2 border-b last:border-0"
+                              >
+                                <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm">
+                                    <strong>{p.category?.name || 'Categoria'}</strong>
+                                    {' · '}
+                                    {formatCurrency(p.amount_paid)}
+                                    {p.is_full_payment && ' (integral)'}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {p.month}/{p.year}
+                                    {p.wallet && ` · ${p.wallet.icon} ${p.wallet.name}`}
+                                    {p.receipt_url && (
+                                      <>
+                                        {' · '}
+                                        <a
+                                          href={p.receipt_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline"
+                                        >
+                                          comprovante
+                                        </a>
+                                      </>
+                                    )}
+                                  </p>
+                                </div>
+                                <span className="text-xs text-muted-foreground shrink-0">
+                                  {new Date(p.paid_at).toLocaleDateString('pt-BR')}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="schedule" className="space-y-6">
+          {schedLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            (() => {
+              const month = referenceDate.getMonth() + 1;
+              const year = referenceDate.getFullYear();
+              const schedName = new Map(scheds.map((s) => [s.id, s.description || 'Sem descrição']));
+              const expenseScheds = scheds.filter((s) => s.type === 'expense');
+
+              let totalAgendado = 0;
+              let totalPago = 0;
+              let totalRestante = 0;
+              const rows = expenseScheds.map((s) => {
+                const status = getSchedStatus(s.id, month, year);
+                totalAgendado += Number(s.amount);
+                totalPago += status.totalPaid;
+                totalRestante += Number(s.amount) - status.totalPaid;
+                return { s, ...status, remaining: Number(s.amount) - status.totalPaid };
+              });
+
+              return (
+                <div className="space-y-4">
+                  {/* Summary Cards */}
+                  <div className="grid gap-4 grid-cols-3">
+                    <Card>
+                      <CardContent className="pt-6 text-center">
+                        <p className="text-2xl font-bold text-red-600">
+                          {formatCurrency(totalAgendado)}
+                        </p>
+                        <p className="text-xs text-muted-foreground">Total agendado no mês</p>
+                      </CardContent>
+                    </Card>
+                    <Card>
+                      <CardContent className="pt-6 text-center">
+                        <p className="text-2xl font-bold text-green-600">
+                          {formatCurrency(totalPago)}
+                        </p>
+                        <p className="text-xs text-muted-foreground">Total pago</p>
+                      </CardContent>
+                    </Card>
+                    <Card>
+                      <CardContent className="pt-6 text-center">
+                        <p className={`text-2xl font-bold ${
+                          totalRestante > 0 ? 'text-amber-600' : 'text-green-600'
+                        }`}>
+                          {formatCurrency(Math.max(totalRestante, 0))}
+                        </p>
+                        <p className="text-xs text-muted-foreground">Restante</p>
+                      </CardContent>
+                    </Card>
+                  </div>
+
+                  {/* Table */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-base">
+                        <Calendar className="h-4 w-4 inline mr-2" />
+                        Despesas Agendadas
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b text-muted-foreground text-xs">
+                              <th className="text-left p-3 font-medium">Descrição</th>
+                              <th className="text-right p-3 font-medium">Valor</th>
+                              <th className="text-right p-3 font-medium">Pago</th>
+                              <th className="text-right p-3 font-medium">Restante</th>
+                              <th className="text-center p-3 font-medium">Status</th>
+                              <th className="text-center p-3 font-medium">Comprovante</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="text-center py-8 text-muted-foreground">
+                                  Nenhum agendamento de despesa encontrado neste mês
+                                </td>
+                              </tr>
+                            ) : (
+                              rows.map((r) => {
+                                const latestReceipt = r.s.receipt_url || null;
+                                const lastPay = r.payments?.[0];
+                                const payReceipt = lastPay
+                                  ? findSchedReceipt(lastPay, transactions)
+                                  : null;
+                                const receipt = payReceipt || latestReceipt;
+                                return (
+                                  <tr key={r.s.id} className="border-b last:border-0 hover:bg-muted/50">
+                                    <td className="p-3">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-lg">{r.s.category?.icon || '🔁'}</span>
+                                        <span className="font-medium">{r.s.description || 'Sem descrição'}</span>
+                                        {r.s.is_recurring && (
+                                          <span className="text-xs text-muted-foreground">(recorrente)</span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="p-3 text-right">{formatCurrency(r.s.amount)}</td>
+                                    <td className="p-3 text-right text-green-600">
+                                      {r.totalPaid > 0 ? formatCurrency(r.totalPaid) : '—'}
+                                    </td>
+                                    <td className={`p-3 text-right ${r.remaining > 0 ? 'text-red-600 font-medium' : ''}`}>
+                                      {r.remaining > 0 ? formatCurrency(r.remaining) : '—'}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {r.isFullPaid ? (
+                                        <span className="inline-flex items-center gap-1 text-green-600">
+                                          <CheckCircle2 className="h-4 w-4" /> Paga
+                                        </span>
+                                      ) : r.isPartialPaid ? (
+                                        <span className="inline-flex items-center gap-1 text-amber-600">
+                                          <Clock className="h-4 w-4" /> Parcial
+                                        </span>
+                                      ) : (
+                                        <span className="text-muted-foreground">Pendente</span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {receipt ? (
+                                        <a
+                                          href={receipt}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline text-xs"
+                                        >
+                                          Ver anexo
+                                        </a>
+                                      ) : (
+                                        <span className="text-muted-foreground">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* Timeline */}
+                  {schedPayments.length > 0 && (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-base">Todos os Pagamentos Agendados</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="space-y-3">
+                          {schedPayments.slice(0, 20).map((p) => {
+                            const receipt = findSchedReceipt(p, transactions);
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center gap-3 py-2 border-b last:border-0"
+                              >
+                                <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm">
+                                    <strong>{schedName.get(p.schedule_id) || 'Agendamento'}</strong>
+                                    {' · '}
+                                    {formatCurrency(p.amount_paid)}
+                                    {p.is_full_payment && ' (integral)'}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {p.month}/{p.year}
+                                    {p.wallet && ` · ${p.wallet.icon} ${p.wallet.name}`}
+                                    {receipt && (
+                                      <>
+                                        {' · '}
+                                        <a
+                                          href={receipt}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline"
+                                        >
+                                          comprovante
+                                        </a>
+                                      </>
+                                    )}
+                                  </p>
+                                </div>
+                                <span className="text-xs text-muted-foreground shrink-0">
+                                  {new Date(p.paid_at).toLocaleDateString('pt-BR')}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )}
+                </div>
+              );
+            })()
+          )}
         </TabsContent>
       </Tabs>
     </div>

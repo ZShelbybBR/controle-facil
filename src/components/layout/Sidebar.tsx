@@ -7,9 +7,14 @@ import {
   LogOut,
   Settings,
   Wallet,
+  BookOpen,
+  Crown,
+  Calendar,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { useSWUpdate } from '@/hooks/useSWUpdate';
 import { ThemeToggle } from './ThemeToggle';
+import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 
@@ -20,11 +25,15 @@ const navItems = [
   { to: '/categories', label: 'Categorias', icon: Tag },
   { to: '/wallets', label: 'Cartões e Bancos', icon: Wallet },
   { to: '/reports', label: 'Relatórios', icon: BarChart3 },
+  { to: '/scheduled', label: 'Agendamentos', icon: Calendar },
   { to: '/settings', label: 'Configurações', icon: Settings },
+  { to: '/guide', label: 'Guia', icon: BookOpen },
+  { to: '/pricing', label: 'Planos', icon: Crown },
 ];
 
 export function Sidebar() {
   const { user, signOut } = useAuth();
+  const { needRefresh, update } = useSWUpdate();
 
   return (
     <aside className="hidden md:flex flex-col w-64 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-800 text-white h-screen fixed left-0 top-0 z-40 shadow-xl shadow-slate-900/50">
@@ -73,12 +82,25 @@ export function Sidebar() {
 
       {/* Theme toggle + User section */}
       <div className="px-3 pb-4">
+        {/* PWA Update button */}
+        {needRefresh && (
+          <button
+            onClick={update}
+            className="w-full mb-3 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-green-500/20 text-green-400 text-sm font-medium hover:bg-green-500/30 transition-all cursor-pointer"
+          >
+            <span className="animate-bounce">🔄</span>
+            Atualizar app
+          </button>
+        )}
         <div className="mx-3 h-px bg-gradient-to-r from-transparent via-slate-700 to-transparent mb-4" />
         <div className="flex items-center justify-between px-3 mb-2">
           <span className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">
             Tema
           </span>
-          <ThemeToggle />
+          <div className="flex items-center gap-1">
+            <NotificationBell />
+            <ThemeToggle />
+          </div>
         </div>
         <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/5 transition-colors duration-200">
           <Avatar size="sm">

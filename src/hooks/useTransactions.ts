@@ -105,6 +105,23 @@ export function useTransactions() {
     }
   }, []);
 
+  const updateWalletBalance = async (walletId: string, amountChange: number) => {
+    // Directo e confiável: busca + soma + salva. SEM RPC (que pode falhar silenciosamente
+    // e engolir o erro sem voltar o saldo). Lança erro se algo der errado.
+    const { data: wallet, error: fetchError } = await supabase
+      .from('wallets')
+      .select('balance')
+      .eq('id', walletId)
+      .single();
+    if (fetchError) throw fetchError;
+    const newBalance = (wallet?.balance || 0) + amountChange;
+    const { error: upErr } = await supabase
+      .from('wallets')
+      .update({ balance: newBalance })
+      .eq('id', walletId);
+    if (upErr) throw upErr;
+  };
+
   const createTransaction = useCallback(
     async (data: Omit<Transaction, 'id' | 'created_at' | 'updated_at' | 'category'>) => {
       setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -120,6 +137,12 @@ export function useTransactions() {
           .single();
 
         if (error) throw error;
+
+        // Atualizar saldo da carteira
+        if (data.wallet_id) {
+          const balanceChange = data.type === 'income' ? Number(data.amount) : -Number(data.amount);
+          await updateWalletBalance(data.wallet_id, balanceChange);
+        }
 
         setState((prev) => {
           const transactions = [newTransaction as Transaction, ...prev.transactions];
@@ -141,6 +164,15 @@ export function useTransactions() {
       setState((prev) => ({ ...prev, loading: true, error: null }));
 
       try {
+        // 1. Buscar valores ANTIGOS ANTES de atualizar (senão o "revert" usa os novos)
+        const { data: oldTx, error: oldErr } = await supabase
+          .from('transactions')
+          .select('wallet_id, amount, type')
+          .eq('id', id)
+          .single();
+        if (oldErr) throw oldErr;
+
+        // 2. Atualizar a transação
         const { data: updated, error } = await supabase
           .from('transactions')
           .update(data)
@@ -149,6 +181,31 @@ export function useTransactions() {
           .single();
 
         if (error) throw error;
+
+        // 3. Ajustar saldo das carteiras — só se algo financeiro mudou
+        if (oldTx) {
+          const oldWalletId = oldTx.wallet_id;
+          const newWalletId = data.wallet_id || oldWalletId;
+          const newAmount = data.amount !== undefined ? Number(data.amount) : Number(oldTx.amount);
+          const newType = data.type ?? oldTx.type ?? 'expense';
+          const financeChanged =
+            oldWalletId !== newWalletId ||
+            Number(oldTx.amount) !== newAmount ||
+            (oldTx.type ?? 'expense') !== newType;
+
+          if (financeChanged) {
+            // Reverte o efeito ANTIGO (na carteira antiga)
+            if (oldWalletId) {
+              const oldChange = oldTx.type === 'income' ? -Number(oldTx.amount) : Number(oldTx.amount);
+              await updateWalletBalance(oldWalletId, oldChange);
+            }
+            // Aplica o efeito NOVO (na carteira nova — pode ser a mesma)
+            if (newWalletId) {
+              const newChange = newType === 'income' ? newAmount : -newAmount;
+              await updateWalletBalance(newWalletId, newChange);
+            }
+          }
+        }
 
         setState((prev) => {
           const transactions = prev.transactions.map((t) =>
@@ -172,12 +229,33 @@ export function useTransactions() {
       setState((prev) => ({ ...prev, loading: true, error: null }));
 
       try {
-        const { error } = await supabase
+        // Buscar transação antes de deletar pra poder reverter saldo
+        const { data: txToDelete, error: fetchTxErr } = await supabase
+          .from('transactions')
+          .select('wallet_id, amount, type')
+          .eq('id', id)
+          .single();
+        if (fetchTxErr) {
+          console.error('[deleteTransaction] Falha ao buscar transação p/ reverter:', fetchTxErr);
+          throw fetchTxErr;
+        }
+
+        const { error: deleteError } = await supabase
           .from('transactions')
           .delete()
           .eq('id', id);
 
-        if (error) throw error;
+        if (deleteError) throw deleteError;
+
+        // Reverter saldo da carteira
+        if (txToDelete?.wallet_id) {
+          const revertChange = txToDelete.type === 'income'
+            ? -Number(txToDelete.amount)
+            : Number(txToDelete.amount);
+          await updateWalletBalance(txToDelete.wallet_id, revertChange);
+        } else {
+          console.warn('[deleteTransaction] Transação sem wallet_id — saldo não revertido:', id);
+        }
 
         setState((prev) => {
           const transactions = prev.transactions.filter((t) => t.id !== id);

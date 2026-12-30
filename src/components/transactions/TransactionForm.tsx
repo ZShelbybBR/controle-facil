@@ -1,16 +1,13 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { ReceiptUpload } from '@/components/ui/ReceiptUpload';
+import { useAuth } from '@/hooks/useAuth';
 import { useCategories } from '@/hooks/useCategories';
 import { useWallets } from '@/hooks/useWallets';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { supabase } from '@/lib/supabase';
 import { RECURRING_TYPES } from '@/lib/constants';
 import { formatCurrency } from '@/lib/utils';
 import type { Category, Transaction } from '@/types';
@@ -18,12 +15,14 @@ import type { Category, Transaction } from '@/types';
 export interface TransactionFormData {
   type: 'income' | 'expense';
   amount: number;
-  description: string;
-  category_id: string;
+  description: string | null;
+  category_id: string | null;
   date: string;
   is_recurring: boolean;
   recurring_type: 'monthly' | 'weekly' | 'yearly' | null;
   wallet_id?: string | null;
+  receipt_url?: string | null;
+  bill_due_date?: string | null;
 }
 
 interface TransactionFormProps {
@@ -53,11 +52,30 @@ export function TransactionForm({
   const [isRecurring, setIsRecurring] = useState<boolean>(false);
   const [recurringType, setRecurringType] = useState<'monthly' | 'weekly' | 'yearly'>('monthly');
   const [walletId, setWalletId] = useState<string | null>(initialData?.wallet_id ?? null);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(initialData?.receipt_url ?? null);
+  // Vencimento da fatura do cartão (só aparece quando a carteira é cartão)
+  const [billDueDate, setBillDueDate] = useState<string | null>(initialData?.bill_due_date ?? null);
+
+  // Voice input for description
+  const handleVoiceResult = useCallback((text: string) => {
+    setDescription((prev) => prev ? prev + ' ' + text : text);
+  }, []);
+
+  const voiceDescription = useVoiceInput({ 
+    lang: 'pt-BR', 
+    onResult: handleVoiceResult
+  });
+
+  // State para criar nova categoria inline
+  const [showNewCategory, setShowNewCategory] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatIcon, setNewCatIcon] = useState('📁');
+  const [creatingCategory, setCreatingCategory] = useState(false);
+
+  const { user } = useAuth();
 
   const [errors, setErrors] = useState<{
     amount?: string;
-    description?: string;
-    category_id?: string;
   }>({});
 
   useEffect(() => {
@@ -68,9 +86,12 @@ export function TransactionForm({
   // Filter categories based on selected type
   const filteredCategories = categories.filter((cat) => cat.type === type);
 
-  // Reset category when type changes
+  // Reset category when type changes (but NOT on initial mount)
+  const initialTypeRef = useRef(type);
   useEffect(() => {
-    setCategoryId('');
+    if (type !== initialTypeRef.current) {
+      setCategoryId('');
+    }
   }, [type]);
 
   const validate = useCallback((): boolean => {
@@ -81,17 +102,9 @@ export function TransactionForm({
       newErrors.amount = 'Valor deve ser maior que zero';
     }
 
-    if (!description.trim()) {
-      newErrors.description = 'Descrição é obrigatória';
-    }
-
-    if (!categoryId) {
-      newErrors.category_id = 'Categoria é obrigatória';
-    }
-
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
-  }, [amount, description, categoryId]);
+  }, [amount]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,12 +116,14 @@ export function TransactionForm({
     onSubmit({
       type,
       amount: amountNum,
-      description: description.trim(),
-      category_id: categoryId,
+      description: description.trim() || 'Sem descrição',
+      category_id: categoryId || null,
       date,
       is_recurring: isRecurring,
       recurring_type: isRecurring ? recurringType : null,
       wallet_id: walletId,
+      receipt_url: receiptUrl,
+      bill_due_date: billDueDate || null,
     });
   };
 
@@ -179,104 +194,166 @@ export function TransactionForm({
       {/* Description Input */}
       <div className="space-y-2">
         <Label htmlFor="description">Descrição</Label>
-        <Input
-          id="description"
-          type="text"
-          placeholder="Ex: Supermercado, Aluguel, Salário..."
-          value={description}
-          onChange={(e) => {
-            setDescription(e.target.value);
-            if (errors.description) {
-              setErrors((prev) => ({ ...prev, description: undefined }));
-            }
-          }}
-          className={errors.description ? 'border-red-500' : ''}
-        />
-        {errors.description && (
-          <p className="text-sm text-red-500">{errors.description}</p>
+        <div className="flex gap-2">
+          <Input
+            id="description"
+            type="text"
+            placeholder="Ex: Supermercado, Aluguel, Salário..."
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+            }}
+            className="flex-1"
+          />
+          {voiceDescription.isSupported && (
+            <Button
+              type="button"
+              variant={voiceDescription.isListening ? 'destructive' : 'outline'}
+              size="icon"
+              onClick={voiceDescription.isListening ? voiceDescription.stopListening : voiceDescription.startListening}
+              className="shrink-0 h-10 w-10"
+              title={voiceDescription.isListening ? 'Parar gravação' : ' Digitar por voz'}
+            >
+              {voiceDescription.isListening ? (
+                <span className="animate-pulse text-lg">🔴</span>
+              ) : (
+                <span className="text-lg">🎤</span>
+              )}
+            </Button>
+          )}
+        </div>
+        {voiceDescription.error && (
+          <p className="text-sm text-red-500">{voiceDescription.error}</p>
+        )}
+        {voiceDescription.isListening && (
+          <p className="text-xs text-indigo-500 animate-pulse">
+            🎙️ Ouvindo... fale agora!
+          </p>
         )}
       </div>
 
       {/* Category Select */}
       <div className="space-y-2">
-        <Label>Categoria</Label>
-        <Select
-          value={categoryId}
-          onValueChange={(value) => {
-            setCategoryId(value ?? '');
-            if (errors.category_id) {
-              setErrors((prev) => ({ ...prev, category_id: undefined }));
-            }
-          }}
-        >
-          <SelectTrigger
-            className={`w-full ${errors.category_id ? 'border-red-500' : ''}`}
-          >
-            <SelectValue placeholder="Selecione uma categoria" />
-          </SelectTrigger>
-          <SelectContent>
-            {categoriesLoading ? (
-              <SelectItem value="loading" disabled>
-                Carregando categorias...
-              </SelectItem>
-            ) : filteredCategories.length === 0 ? (
-              <SelectItem value="empty" disabled>
-                Nenhuma categoria encontrada
-              </SelectItem>
-            ) : (
-              filteredCategories.map((category: Category) => (
-                <SelectItem key={category.id} value={category.id}>
-                  <span className="flex items-center gap-2">
-                    <span>{category.icon}</span>
-                    <span>{category.name}</span>
-                  </span>
-                </SelectItem>
-              ))
-            )}
-          </SelectContent>
-        </Select>
-        {errors.category_id && (
-          <p className="text-sm text-red-500">{errors.category_id}</p>
+        <Label>Categoria <span className="text-xs text-muted-foreground">(opcional)</span></Label>
+        {!showNewCategory ? (
+          <>
+            <select
+              value={categoryId || ''}
+              onChange={(e) => {
+                if (e.target.value === '__new__') {
+                  setShowNewCategory(true);
+                  setCategoryId('');
+                } else {
+                  setCategoryId(e.target.value || '');
+                }
+              }}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+            >
+              <option value="">Nenhuma</option>
+              {categoriesLoading ? (
+                <option value="" disabled>Carregando categorias...</option>
+              ) : filteredCategories.length === 0 ? (
+                <option value="" disabled>Nenhuma categoria encontrada</option>
+              ) : (
+                filteredCategories.map((category: Category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.icon} {category.name}
+                  </option>
+                ))
+              )}
+              <option value="__new__" style={{color: '#6366f1', fontWeight: 600}}>➕ Nova Categoria...</option>
+            </select>
+          </>
+        ) : (
+          <div className="space-y-3 rounded-lg border p-4 bg-muted/30">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium">Nova Categoria</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewCategory(false);
+                  setNewCatName('');
+                  setNewCatIcon('📁');
+                }}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                ✕ Cancelar
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <select
+                value={newCatIcon}
+                onChange={(e) => setNewCatIcon(e.target.value)}
+                className="w-16 rounded-md border border-input bg-background px-2 py-2 text-sm"
+              >
+                {['📁', '💰', '🏠', '🍕', '🚗', '✈️', '🎮', '👕', '📱', '💊', '📚', '🎓', '🏋️', '🐾', '🎁', '🏦', '💼', '🛒', '⚡', '💡', '📡', '🎵', '🎬', '☕', '🍺', '🏥', '🔧', '📦', '🎯', '💎'].map((icon) => (
+                  <option key={icon} value={icon}>{icon}</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="Nome da categoria"
+                className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              <button
+                type="button"
+                disabled={!newCatName.trim() || creatingCategory}
+                onClick={async () => {
+                  if (!newCatName.trim()) return;
+                  setCreatingCategory(true);
+                  try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) return;
+                    const { data: newCat, error } = await supabase
+                      .from('categories')
+                      .insert({ name: newCatName.trim(), icon: newCatIcon, type, user_id: user.id })
+                      .select('*')
+                      .single();
+                    if (error) throw error;
+                    await fetchCategories();
+                    setCategoryId(newCat.id);
+                    setShowNewCategory(false);
+                    setNewCatName('');
+                  } catch (err) {
+                    console.error('Erro ao criar categoria:', err);
+                  } finally {
+                    setCreatingCategory(false);
+                  }
+                }}
+                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {creatingCategory ? '...' : 'Criar'}
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
       {/* Wallet Select */}
       <div className="space-y-2">
         <Label>Cartão / Conta (opcional)</Label>
-        <Select
-          value={walletId || '__none__'}
-          onValueChange={(value) => setWalletId(value === '__none__' ? null : value)}
+        <select
+          value={walletId || ''}
+          onChange={(e) => setWalletId(e.target.value || null)}
+          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
         >
-          <SelectTrigger className="w-full">
-            <SelectValue placeholder="Selecione um cartão ou conta" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__none__">Nenhum</SelectItem>
-            {walletsLoading ? (
-              <SelectItem value="loading" disabled>
-                Carregando...
-              </SelectItem>
-            ) : wallets.filter((w) => w.is_active).length === 0 ? (
-              <SelectItem value="empty" disabled>
-                Cadastre cartões/contas em Cartões e Bancos
-              </SelectItem>
-            ) : (
-              wallets
-                .filter((w) => w.is_active)
-                .map((wallet) => (
-                  <SelectItem key={wallet.id} value={wallet.id}>
-                    <span className="flex items-center gap-2">
-                      <span>{wallet.icon}</span>
-                      <span>{wallet.name}</span>
-                      <span className="text-muted-foreground">
-                        ({formatCurrency(wallet.balance)})
-                      </span>
-                    </span>
-                  </SelectItem>
-                ))
-            )}
-          </SelectContent>
-        </Select>
+          <option value="">Nenhum</option>
+          {walletsLoading ? (
+            <option value="" disabled>Carregando...</option>
+          ) : wallets.filter((w) => w.is_active).length === 0 ? (
+            <option value="" disabled>Cadastre cartões/contas em Cartões e Bancos</option>
+          ) : (
+            wallets
+              .filter((w) => w.is_active)
+              .map((wallet) => (
+                <option key={wallet.id} value={wallet.id}>
+                  {wallet.icon} {wallet.name} ({formatCurrency(wallet.balance || 0)})
+                </option>
+              ))
+          )}
+        </select>
         {wallets.filter((w) => w.is_active).length === 0 && !walletsLoading && (
           <p className="text-xs text-muted-foreground">
             Cadastre cartões/contas em{' '}
@@ -286,6 +363,20 @@ export function TransactionForm({
           </p>
         )}
       </div>
+
+      {/* Vencimento da fatura — só para cartão de crédito */}
+      {walletId && wallets.find((w) => w.id === walletId)?.type === 'credit_card' && (
+        <div className="space-y-2">
+          <Label htmlFor="bill_due_date">Vencimento da Fatura</Label>
+          <Input
+            id="bill_due_date"
+            type="date"
+            value={billDueDate || ''}
+            onChange={(e) => setBillDueDate(e.target.value || null)}
+          />
+          <p className="text-xs text-muted-foreground">A fatura acumula separadamente; só o pagamento debita da conta escolhida.</p>
+        </div>
+      )}
 
       {/* Date Input */}
       <div className="space-y-2">
@@ -297,6 +388,17 @@ export function TransactionForm({
           onChange={(e) => setDate(e.target.value)}
         />
       </div>
+
+      {/* Receipt Upload - for both income and expenses */}
+      {user && (
+        <ReceiptUpload
+          userId={user.id}
+          transactionId={initialData?.id}
+          value={receiptUrl}
+          onChange={setReceiptUrl}
+          disabled={isLoading}
+        />
+      )}
 
       {/* Recurring Toggle */}
       <div className="space-y-3">

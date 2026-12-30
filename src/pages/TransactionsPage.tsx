@@ -1,7 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
+import { usePlan } from '@/hooks/usePlan';
+import { useWallets } from '@/hooks/useWallets';
+import { useAuth } from '@/hooks/useAuth';
+import { PlanBanner } from '@/components/PlanBanner';
 import { formatCurrency, formatDate, cn } from '@/lib/utils';
+import { exportTransactionsToCSV } from '@/lib/export';
 import type { Transaction } from '@/types';
 import { TransactionForm } from '@/components/transactions/TransactionForm';
 import type { TransactionFormData } from '@/components/transactions/TransactionForm';
@@ -22,7 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Plus, Pencil, Trash2, Loader2, ArrowDownLeft, ArrowUpRight, Wallet, TrendingDown, TrendingUp } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, ArrowDownLeft, ArrowUpRight, Wallet, TrendingDown, TrendingUp, Download, FileText } from 'lucide-react';
 
 /* ─── helpers ─── */
 
@@ -60,6 +65,9 @@ export function TransactionsPage() {
   } = useTransactions();
 
   const { categories, fetchCategories } = useCategories();
+  const { fetchWallets } = useWallets();
+  const { user } = useAuth();
+  const { canCreateTransaction, refresh: refreshPlan } = usePlan(user?.id);
 
   // filters
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all');
@@ -71,6 +79,7 @@ export function TransactionsPage() {
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [saving, setSaving] = useState(false);
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
 
   /* fetch categories on mount */
   useEffect(() => {
@@ -118,23 +127,31 @@ export function TransactionsPage() {
     setSaving(true);
     try {
       const payload = {
-        category_id: data.category_id,
-        description: data.description,
+        category_id: data.category_id || null,
+        description: data.description?.trim() || 'Sem descrição',
         amount: data.amount,
         type: data.type as 'income' | 'expense',
         date: data.date,
-        wallet_id: data.wallet_id ?? null,
+        wallet_id: data.wallet_id || null,
+        receipt_url: data.receipt_url ?? null,
       };
 
       if (editingTransaction) {
         await updateTransaction(editingTransaction.id, payload);
+        await fetchWallets(); // atualiza saldo exibido das carteiras na hora
       } else {
+        if (!canCreateTransaction) {
+          alert('Limite de transações atingido! Atualize para PRO.');
+          return;
+        }
         await createTransaction({ ...payload, user_id: '' });
+        refreshPlan();
       }
       setDialogOpen(false);
       setEditingTransaction(null);
       applyFilters();
-    } catch {
+    } catch (err) {
+      console.error('TransactionsPage handleFormSubmit error:', err);
       // error handled in hook
     } finally {
       setSaving(false);
@@ -148,8 +165,11 @@ export function TransactionsPage() {
       await deleteTransaction(deleteTarget.id);
       setDeleteTarget(null);
       applyFilters();
-    } catch {
-      // error handled in hook
+      await fetchWallets(); // atualiza saldo exibido das carteiras na hora
+    } catch (err: any) {
+      // mostra o erro real em vez de engolir — ajuda a diagnosticar
+      console.error('[TransactionsPage] Erro ao excluir/reverter saldo:', err);
+      alert(`Não foi possível excluir/reverter o saldo:\n${err?.message || err}`);
     } finally {
       setSaving(false);
     }
@@ -162,18 +182,37 @@ export function TransactionsPage() {
 
   /* ─── render ─── */
 
+  function handleExportCSV() {
+    const { dateFrom, dateTo } = monthToRange(filterMonth);
+    const filename = `transacoes-${filterMonth}`;
+    exportTransactionsToCSV(transactions, filename, {
+      dateFrom,
+      dateTo,
+      categoryId: filterCategoryId || undefined,
+    });
+  }
+
   return (
     <div className="space-y-6">
+      {/* Plan Banner */}
+      <PlanBanner />
+
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold">Transações</h1>
           <p className="text-muted-foreground">Gerencie suas receitas e despesas</p>
         </div>
-        <Button onClick={openCreate} className="bg-indigo-600 hover:bg-indigo-700 gap-2">
-          <Plus className="h-4 w-4" />
-          Nova Transação
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={handleExportCSV} className="gap-2">
+            <Download className="h-4 w-4" />
+            CSV
+          </Button>
+          <Button onClick={openCreate} className="bg-indigo-600 hover:bg-indigo-700 gap-2">
+            <Plus className="h-4 w-4" />
+            Nova Transação
+          </Button>
+        </div>
       </div>
 
       {/* Error */}
@@ -206,7 +245,7 @@ export function TransactionsPage() {
 
         {/* Category filter */}
         <div className="flex-1">
-          <Select value={filterCategoryId || '__all__'} onValueChange={(v) => setFilterCategoryId(v === '__all__' ? '' : (v ?? ''))}>
+          <Select value={filterCategoryId || undefined} onValueChange={(v) => setFilterCategoryId(v === '__all__' ? '' : (v ?? ''))}>
             <SelectTrigger className="w-full sm:w-56">
               <SelectValue placeholder="Todas as categorias" />
             </SelectTrigger>
@@ -336,9 +375,40 @@ export function TransactionsPage() {
                       <Badge variant="secondary" className="text-[10px] shrink-0">
                         {cat?.name ?? 'Sem categoria'}
                       </Badge>
+                      {tx.bill_due_date && (
+                        <Badge variant="outline" className="text-[10px] shrink-0 bg-amber-50 text-amber-700 border-amber-300">
+                          Venc: {new Date(tx.bill_due_date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                        </Badge>
+                      )}
+                      {tx.receipt_url && (
+                        <Badge variant="outline" className="text-[10px] shrink-0 gap-1">
+                          <FileText className="h-2.5 w-2.5" />
+                          Comprovante
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground">{formatDate(tx.date)}</p>
                   </div>
+                  {/* Receipt thumbnail */}
+                  {tx.receipt_url && (
+                    <button
+                      type="button"
+                      onClick={() => setReceiptPreview(tx.receipt_url!)}
+                      className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-dashed border-indigo-300 hover:border-indigo-500 transition-colors"
+                    >
+                      {tx.receipt_url.toLowerCase().endsWith('.pdf') ? (
+                        <div className="flex h-full w-full items-center justify-center bg-red-50 dark:bg-red-950">
+                          <FileText className="h-5 w-5 text-red-500" />
+                        </div>
+                      ) : (
+                        <img
+                          src={tx.receipt_url}
+                          alt="Comprovante"
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </button>
+                  )}
 
                   {/* Amount */}
                   <div className="flex items-center gap-2 shrink-0">
@@ -358,7 +428,7 @@ export function TransactionsPage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                  <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 opacity-100">
                     <Button
                       variant="ghost"
                       size="icon"
@@ -420,6 +490,30 @@ export function TransactionsPage() {
               Excluir
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Receipt Preview Dialog */}
+      <Dialog open={!!receiptPreview} onOpenChange={(open) => !open && setReceiptPreview(null)}>
+        <DialogContent className="sm:max-w-lg p-0 overflow-hidden">
+          <DialogHeader className="p-4 pb-0">
+            <DialogTitle>Comprovante</DialogTitle>
+          </DialogHeader>
+          <div className="p-4 pt-0">
+            {receiptPreview?.toLowerCase().endsWith('.pdf') ? (
+              <iframe
+                src={receiptPreview}
+                className="w-full h-[60vh] rounded-lg border"
+                title="Comprovante PDF"
+              />
+            ) : (
+              <img
+                src={receiptPreview ?? ''}
+                alt="Comprovante"
+                className="w-full rounded-lg border object-contain max-h-[60vh]"
+              />
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </div>

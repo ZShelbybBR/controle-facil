@@ -147,7 +147,7 @@ export function exportToPDF(options: PDFExportOptions) {
       head: [['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor']],
       body: transactions.map((t) => [
         format(new Date(t.date), 'dd/MM/yyyy'),
-        t.description.length > 30 ? t.description.substring(0, 30) + '...' : t.description,
+        (t.description ?? '').length > 30 ? (t.description ?? '').substring(0, 30) + '...' : (t.description ?? ''),
         t.category?.name ?? 'Sem categoria',
         t.type === 'income' ? 'Receita' : 'Despesa',
         formatBRL(t.amount),

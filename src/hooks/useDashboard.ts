@@ -139,11 +139,12 @@ function computeCategoryBreakdown(transactions: Transaction[]): CategoryBreakdow
 
     totalExpenses += t.amount;
 
-    const existing = categoryMap.get(t.category_id);
+    const catId = t.category_id || 'uncategorized';
+    const existing = categoryMap.get(catId);
     if (existing) {
       existing.total += t.amount;
     } else {
-      categoryMap.set(t.category_id, {
+      categoryMap.set(catId, {
         name: t.category?.name ?? 'Sem categoria',
         icon: t.category?.icon ?? '📋',
         color: t.category?.color ?? '#6B7280',
@@ -182,7 +183,7 @@ function computeFixedVsVariable(transactions: Transaction[]) {
     const tDate = parseISO(t.date);
     if (!isWithinInterval(tDate, { start: monthStart, end: monthEnd })) continue;
 
-    if (t.recurrence !== 'none') {
+    if ((t.is_recurring && t.recurring_type) || t.category?.is_fixed_expense) {
       fixed += t.amount;
     } else {
       variable += t.amount;

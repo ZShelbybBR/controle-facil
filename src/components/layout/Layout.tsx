@@ -1,10 +1,20 @@
+import { useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { InstallBanner } from '@/components/InstallBanner';
+import { OnboardingModal, isOnboardingCompleted } from '@/components/onboarding/OnboardingModal';
 
 export function Layout() {
+  const [showOnboarding, setShowOnboarding] = useState(false);
+
+  useEffect(() => {
+    if (!isOnboardingCompleted()) {
+      setShowOnboarding(true);
+    }
+  }, []);
+
   return (
     <TooltipProvider>
       <div className="min-h-screen bg-background">
@@ -23,6 +33,9 @@ export function Layout() {
 
         {/* PWA Install Banner (mobile only) */}
         <InstallBanner />
+
+        {/* Onboarding Modal */}
+        <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
       </div>
     </TooltipProvider>
   );

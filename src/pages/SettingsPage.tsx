@@ -1,12 +1,21 @@
+import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { BackupSection } from '@/components/settings/BackupSection';
+import { OnboardingModal, resetOnboarding } from '@/components/onboarding/OnboardingModal';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Separator } from '@/components/ui/separator';
-import { User, Info } from 'lucide-react';
+import { User, Info, BookOpen } from 'lucide-react';
 
 export function SettingsPage() {
   const { user } = useAuth();
+  const [showOnboarding, setShowOnboarding] = useState(false);
+
+  function reopenTutorial() {
+    resetOnboarding();
+    setShowOnboarding(true);
+  }
 
   return (
     <div className="max-w-2xl mx-auto space-y-6 pb-8">
@@ -47,6 +56,27 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
+      {/* Tutorial Section */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <BookOpen className="h-5 w-5" />
+            Tutorial
+          </CardTitle>
+          <CardDescription>Revise o guia de boas-vindas do aplicativo.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button
+            variant="outline"
+            onClick={reopenTutorial}
+            className="gap-2"
+          >
+            <BookOpen className="h-4 w-4" />
+            Reabrir Tutorial
+          </Button>
+        </CardContent>
+      </Card>
+
       {/* Backup section */}
       <BackupSection />
 
@@ -75,6 +105,9 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Onboarding Modal */}
+      <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
     </div>
   );
 }

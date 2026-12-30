@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   BarChart,
   Bar,
@@ -19,6 +19,7 @@ import {
   DollarSign,
   Activity,
   ArrowRight,
+  Recycle,
   Wallet,
   CalendarDays,
   ShoppingCart,
@@ -33,19 +34,26 @@ import {
   BookOpen,
   Plus,
   Minus,
+  Target,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useTransactions } from '@/hooks/useTransactions';
+import { useCategories } from '@/hooks/useCategories';
+import { useWallets } from '@/hooks/useWallets';
+import { useGoals } from '@/hooks/useGoals';
+import { usePlan } from '@/hooks/usePlan';
+import { PlanBanner } from '@/components/PlanBanner';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { FixedExpensesCard } from '@/components/dashboard/FixedExpensesCard';
-import { MonthlyGoalCard } from '@/components/dashboard/MonthlyGoalCard';
+import { GoalCard } from '@/components/dashboard/GoalCard';
+import { GoalForm } from '@/components/dashboard/GoalForm';
 import { TransactionForm } from '@/components/transactions/TransactionForm';
 import type { TransactionFormData } from '@/components/transactions/TransactionForm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useScheduledTransactions } from '@/hooks/useScheduledTransactions';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -138,18 +146,70 @@ export function DashboardPage() {
     annualStats,
     categoryBreakdown,
     recentTransactions,
-    fixedVsVariable,
     loading,
+    refresh: fetchDashboard,
   } = useDashboard();
 
   const { createTransaction } = useTransactions();
+  const { categories, fetchCategories } = useCategories();
+  const { wallets, fetchWallets } = useWallets();
+  const { goals, fetchGoals, createGoal, updateGoal, deleteGoal } = useGoals();
+  const { schedules, fetchSchedules } = useScheduledTransactions();
+  const { canCreateTransaction, refresh: refreshPlan } = usePlan(user?.id);
 
   // Quick-add dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogType, setDialogType] = useState<'income' | 'expense'>('expense');
   const [saving, setSaving] = useState(false);
 
+  // Goal form state
+  const [goalFormOpen, setGoalFormOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<any>(null);
+  const [goalSaving, setGoalSaving] = useState(false);
+
+  // Delete confirmation state
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingGoal, setDeletingGoal] = useState<any>(null);
+
+  // Current month/year
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+
+  // Fetch goals, wallets and categories on mount
+  useEffect(() => {
+    fetchGoals(currentMonth, currentYear);
+    fetchWallets();
+    fetchCategories();
+    fetchSchedules();
+  }, [fetchGoals, fetchWallets, fetchCategories, fetchSchedules, currentMonth, currentYear]);
+
+  // Calculate per-wallet progress for goals
+  const walletProgress = useMemo(() => {
+    const progress: Record<string, number> = {};
+    for (const t of recentTransactions) {
+      if (t.wallet_id) {
+        if (!progress[t.wallet_id]) progress[t.wallet_id] = 0;
+        progress[t.wallet_id] += t.type === 'income' ? t.amount : -t.amount;
+      }
+    }
+    return progress;
+  }, [recentTransactions]);
+
+  const bankBalance = useMemo(
+    () => wallets.filter((w) => w.type !== 'credit_card' && w.type !== 'debit_card').reduce((sum, w) => sum + (w.balance || 0), 0),
+    [wallets],
+  );
+  const cardBillBalance = useMemo(
+    () => wallets.filter((w) => w.type === 'credit_card').reduce((sum, w) => sum + (w.balance || 0), 0),
+    [wallets],
+  );
+  const totalCreditLimit = useMemo(
+    () => wallets.filter((w) => w.type === 'credit_card').reduce((sum, w) => sum + (w.credit_limit || 0), 0),
+    [wallets],
+  );
   function openQuickAdd(type: 'income' | 'expense') {
+    if (!canCreateTransaction) return;
     setDialogType(type);
     setDialogOpen(true);
   }
@@ -159,11 +219,54 @@ export function DashboardPage() {
     try {
       await createTransaction({ ...data, type: dialogType, user_id: '' });
       setDialogOpen(false);
-    } catch {
+      // Recarregar dados do dashboard e saldos das carteiras
+      await Promise.all([fetchDashboard(), fetchWallets(), refreshPlan()]);
+    } catch (err) {
+      console.error('DashboardPage handleQuickAdd error:', err);
       // error handled in hook
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleGoalSubmit(data: { title: string; target_amount: number; wallet_id: string | null; month: number; year: number }) {
+    setGoalSaving(true);
+    try {
+      if (editingGoal) {
+        await updateGoal(editingGoal.id, data);
+      } else {
+        await createGoal(data);
+      }
+      setGoalFormOpen(false);
+      setEditingGoal(null);
+    } catch {
+      // error handled in hook
+    } finally {
+      setGoalSaving(false);
+    }
+  }
+
+  function handleEditGoal(goal: any) {
+    setEditingGoal(goal);
+    setGoalFormOpen(true);
+  }
+
+  function handleDeleteClick(goal: any) {
+    setDeletingGoal(goal);
+    setDeleteConfirmOpen(true);
+  }
+
+  async function confirmDeleteGoal() {
+    if (deletingGoal) {
+      await deleteGoal(deletingGoal.id);
+      setDeleteConfirmOpen(false);
+      setDeletingGoal(null);
+    }
+  }
+
+  function openNewGoal() {
+    setEditingGoal(null);
+    setGoalFormOpen(true);
   }
 
   const userName = user?.name?.split(' ')[0] || user?.email?.split('@')[0] || 'Usuário';
@@ -185,10 +288,6 @@ export function DashboardPage() {
 
   // Get actual transaction count from monthly data
   const transactionCount = recentTransactions.length;
-
-  // Fixed vs Variable percentages
-  const fixedPct = Math.round(fixedVsVariable.fixedPercentage);
-  const variablePct = Math.round(fixedVsVariable.variablePercentage);
 
   if (loading) {
     return (
@@ -221,6 +320,9 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Plan Banner */}
+      <PlanBanner />
+
       {/* Welcome header */}
       <div className="animate-slide-up" style={{ animationDelay: '0.05s' }}>
         <h1 className="text-2xl font-bold tracking-tight">
@@ -248,6 +350,12 @@ export function DashboardPage() {
           <Minus className="h-4 w-4" />
           Nova Despesa
         </Button>
+        <Link to="/scheduled">
+          <Button variant="outline" className="gap-2 h-11 px-6 border-indigo-300 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-400 dark:hover:bg-indigo-950">
+            <CalendarDays className="h-4 w-4" />
+            Agendamentos
+          </Button>
+        </Link>
       </div>
 
       {/* Empty state */}
@@ -277,19 +385,39 @@ export function DashboardPage() {
         <>
           {/* Stats Cards */}
           <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-            {/* Saldo Total */}
+            {/* Saldo Total (soma das contas) */}
             <Card className="group hover:shadow-lg hover:shadow-indigo-500/5 hover:-translate-y-0.5 transition-all duration-300 animate-slide-up" style={{ animationDelay: '0.1s' }}>
               <CardContent className="pt-6">
                 <div className="flex items-center justify-between">
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-muted-foreground">Saldo Total</p>
                     <p className="text-2xl font-bold text-indigo-600 number-transition">
-                      {formatCurrency(monthlyStats.balance)}
+                      {formatCurrency(bankBalance)}
                     </p>
                   </div>
                   <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/25 group-hover:scale-110 transition-transform duration-300">
                     <Wallet className="h-6 w-6 text-white" />
                   </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Fatura do Cartão (saldo negativo = dívida acumulada) */}
+            <Card className="group hover:shadow-lg hover:shadow-red-500/5 hover:-translate-y-0.5 transition-all duration-300 animate-slide-up" style={{ animationDelay: '0.12s' }}>
+              <CardContent className="pt-6">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-muted-foreground">{cardBillBalance === 0 ? 'Limite Disponível' : 'Fatura do Cartão'}</p>
+                    <p className={`text-2xl font-bold number-transition ${cardBillBalance === 0 ? 'text-green-600' : (cardBillBalance < 0 ? 'text-red-600' : 'text-green-600')}`}>
+                      {cardBillBalance === 0 ? formatCurrency(totalCreditLimit) : formatCurrency(cardBillBalance)}
+                    </p>
+                  </div>
+                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-lg shadow-red-500/25 group-hover:scale-110 transition-transform duration-300">
+                    <CreditCard className="h-6 w-6 text-white" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 mt-2">
+                  <span className="text-xs text-red-500">Fatura separada — não desconta das contas</span>
                 </div>
               </CardContent>
             </Card>
@@ -354,51 +482,122 @@ export function DashboardPage() {
             </Card>
           </div>
 
-          {/* Fixed vs Variable */}
-          <Card className="animate-slide-up" style={{ animationDelay: '0.3s' }}>
-            <CardContent className="pt-6">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-sm font-medium text-muted-foreground">Despesas Fixas vs Variáveis</p>
-                <div className="flex items-center gap-3 text-sm">
-                  <span className="text-muted-foreground">
-                    <span className="font-semibold text-foreground">{fixedPct}%</span> fixos
-                  </span>
-                  <span className="text-muted-foreground">/</span>
-                  <span className="text-muted-foreground">
-                    <span className="font-semibold text-foreground">{variablePct}%</span> variáveis
-                  </span>
-                </div>
-              </div>
-              <div className="h-3 w-full rounded-full bg-muted overflow-hidden">
-                <div className="h-full flex">
-                  <div
-                    className="bg-indigo-500 transition-all duration-500"
-                    style={{ width: `${fixedPct}%` }}
-                  />
-                  <div
-                    className="bg-amber-500 transition-all duration-500"
-                    style={{ width: `${variablePct}%` }}
-                  />
-                </div>
-              </div>
-              <div className="flex items-center gap-4 mt-2">
-                <div className="flex items-center gap-1.5">
-                  <div className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
-                  <span className="text-xs text-muted-foreground">Fixos ({formatCurrency(fixedVsVariable.fixed)})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-                  <span className="text-xs text-muted-foreground">Variáveis ({formatCurrency(fixedVsVariable.variable)})</span>
-                </div>
-              </div>
+          {/* Fixed Expenses — atalho para a página de Despesas Fixas */}
+          <Card className="animate-slide-up shadow-sm hover:shadow-md transition-shadow duration-300" style={{ animationDelay: '0.3s' }}>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <Recycle className="h-5 w-5 text-indigo-600" />
+                Despesas Fixas
+              </CardTitle>
+              <Link to="/scheduled">
+                <Button variant="outline" size="sm" className="h-8 gap-1.5">
+                  Gerenciar <ArrowRight className="h-4 w-4" />
+                </Button>
+              </Link>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm text-muted-foreground">
+                Cadastre e pague despesas únicas e recorrentes na aba Despesas Fixas.
+                Na hora de pagar, escolha de qual conta o saldo vai sair.
+              </p>
             </CardContent>
           </Card>
 
-          {/* Fixed Expenses & Monthly Goal */}
-          <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
-            <FixedExpensesCard />
-            <MonthlyGoalCard />
-          </div>
+            {/* Goals Section */}
+            <Card className="animate-slide-up" style={{ animationDelay: '0.32s' }}>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <Target className="h-5 w-5 text-indigo-600" />
+                  Metas do Mês ({goals.length}/3)
+                </CardTitle>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={openNewGoal}
+                  disabled={goals.length >= 3}
+                  className="h-8 gap-1.5"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Nova Meta
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {goals.length === 0 ? (
+                  <div className="text-center py-6 text-muted-foreground text-sm">
+                    <p>Nenhuma meta definida para este mês</p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={openNewGoal}
+                      className="mt-3"
+                    >
+                      <Plus className="h-4 w-4 mr-1" />
+                      Criar Primeira Meta
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {goals.map((goal) => (
+                      <GoalCard
+                        key={goal.id}
+                        goal={goal}
+                        currentAmount={goal.wallet_id ? (walletProgress[goal.wallet_id] || 0) : 0}
+                        onEdit={handleEditGoal}
+                        onDelete={handleDeleteClick}
+                      />
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+          {/* Próximos Agendamentos */}
+          {schedules.filter(s => s.status === 'pending').length > 0 && (
+            <Card className="animate-slide-up border-amber-200 dark:border-amber-800/30" style={{ animationDelay: '0.33s' }}>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <CalendarDays className="h-5 w-5 text-amber-500" />
+                  Próximos Agendamentos
+                </CardTitle>
+                <Link to="/scheduled">
+                  <Button variant="ghost" size="sm" className="gap-1 text-xs">
+                    Ver todos <ArrowRight className="h-3 w-3" />
+                  </Button>
+                </Link>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  {schedules.filter(s => s.status === 'pending').slice(0, 5).map((s) => {
+                    const isOverdue = new Date(s.due_date) < new Date();
+                    return (
+                      <div key={s.id} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`h-8 w-8 rounded-full flex items-center justify-center text-sm shrink-0
+                            ${s.type === 'income'
+                              ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400'
+                              : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400'
+                            }`}>
+                            {s.type === 'income' ? '💰' : '💸'}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium truncate">{s.description || (s.type === 'income' ? 'Recebimento' : 'Pagamento')}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {format(new Date(s.due_date), "dd/MM", { locale: ptBR })}
+                              {isOverdue && <span className="text-red-500 ml-1 font-medium">⚠ Vencido</span>}
+                            </p>
+                          </div>
+                        </div>
+                        <div className={`text-sm font-semibold text-right shrink-0 ml-3
+                          ${s.type === 'income' ? 'text-green-600' : 'text-red-600'}`}>
+                          {s.type === 'income' ? '+' : '-'}{formatCurrency(s.amount)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Charts Section */}
           <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
@@ -482,6 +681,68 @@ export function DashboardPage() {
             </Card>
           </div>
 
+          {/* Category Budget Progress */}
+          {(() => {
+            const expenseCatsWithBudget = categories.filter(
+              (c) => c.type === 'expense' && c.monthly_budget && c.monthly_budget > 0
+            );
+            if (expenseCatsWithBudget.length === 0) return null;
+            
+            // Calculate spent per category (exclui transações de pagamento)
+            const spentMap: Record<string, number> = {};
+            for (const tx of recentTransactions) {
+              if (tx.type === 'expense' && tx.category_id && !tx.description?.includes('(pagamento mensal)')) {
+                spentMap[tx.category_id] = (spentMap[tx.category_id] || 0) + tx.amount;
+              }
+            }
+
+            return (
+              <Card className="animate-slide-up shadow-sm hover:shadow-md transition-shadow duration-300" style={{ animationDelay: '0.42s' }}>
+                <CardHeader>
+                  <CardTitle>📊 Orçamento por Categoria</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-4">
+                    {expenseCatsWithBudget.map((cat) => {
+                      const spent = spentMap[cat.id] || 0;
+                      const budget = cat.monthly_budget!;
+                      const pct = (spent / budget) * 100;
+                      const barPct = Math.min(pct, 100);
+                      const barColor =
+                        pct > 100 ? '#ef4444'     // vermelho — passou
+                        : pct === 100 ? '#3b82f6'  // azul — exatamente no limite
+                        : pct >= 70 ? '#eab308'    // laranja — perto do limite
+                        : '#22c55e';               // verde — longe do limite
+                      
+                      return (
+                        <div key={cat.id} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-sm">
+                            <div className="flex items-center gap-2">
+                              <span>{cat.icon}</span>
+                              <span className="font-medium">{cat.name}</span>
+                            </div>
+                            <span className="text-muted-foreground">
+                              {formatCurrency(spent)} / {formatCurrency(budget)}
+                            </span>
+                          </div>
+                          <div className="h-2.5 w-full rounded-full bg-muted overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{ width: `${barPct}%`, backgroundColor: barColor }}
+                            />
+                          </div>
+                          <div className="text-right text-xs" style={{ color: barColor }}>
+                            {pct.toFixed(0)}%
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })()}
+
           {/* Recent Transactions */}
           <Card className="animate-slide-up shadow-sm hover:shadow-md transition-shadow duration-300" style={{ animationDelay: '0.45s' }}>
             <CardHeader className="flex flex-row items-center justify-between">
@@ -556,6 +817,42 @@ export function DashboardPage() {
             initialData={{ type: dialogType }}
             isLoading={saving}
           />
+        </DialogContent>
+      </Dialog>
+
+      {/* Goal Form Dialog */}
+      <GoalForm
+        open={goalFormOpen}
+        onOpenChange={setGoalFormOpen}
+        onSubmit={handleGoalSubmit}
+        wallets={wallets}
+        initialData={editingGoal}
+        isLoading={goalSaving}
+        currentMonth={currentMonth}
+        currentYear={currentYear}
+      />
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>🗑️ Excluir Meta</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Tem certeza que deseja excluir a meta <strong>{deletingGoal?.title}</strong>?
+            Esta ação não pode ser desfeita.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteConfirmOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmDeleteGoal}
+            >
+              Excluir
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
