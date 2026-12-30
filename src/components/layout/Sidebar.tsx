@@ -10,6 +10,7 @@ import {
   BookOpen,
   Crown,
   Calendar,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSWUpdate } from '@/hooks/useSWUpdate';
@@ -33,7 +34,10 @@ const navItems = [
 ];
 
 export function Sidebar() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, isAdmin } = useAuth();
+  const items = isAdmin
+    ? [...navItems, { to: '/admin', label: 'Painel Admin', icon: ShieldCheck }]
+    : navItems;
   const { needRefresh, update } = useSWUpdate();
 
   return (
@@ -54,7 +58,7 @@ export function Sidebar() {
           Menu
         </p>
         <ul className="space-y-0.5">
-          {navItems.map((item) => (
+          {items.map((item) => (
             <li key={item.to}>
               <NavLink
                 to={item.to}

@@ -211,3 +211,24 @@ export interface FixedExpensePayment {
   category?: Category | null;
   wallet?: Wallet | null;
 }
+
+export type PlanType = 'free' | 'pro' | 'premium';
+
+export interface AdminUser {
+  id: string;
+  email: string | null;
+  full_name: string | null;
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  email_confirmed_at: string | null;
+  is_admin: boolean;
+  is_blocked: boolean;
+  blocked_at: string | null;
+  plan_type: PlanType;
+  plan_expires_at: string | null;
+  admin_notes: string | null;
+  transactions_count: number;
+  transactions_this_month: number;
+  wallets_count: number;
+  last_transaction_at: string | null;
+}

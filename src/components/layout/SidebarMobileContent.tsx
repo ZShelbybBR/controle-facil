@@ -10,6 +10,7 @@ import {
   Crown,
   Calendar,
   LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { ThemeToggle } from './ThemeToggle';
@@ -32,7 +33,10 @@ interface SidebarMobileContentProps {
 }
 
 export function SidebarMobileContent({ onNavigate }: SidebarMobileContentProps) {
-  const { user, signOut } = useAuth();
+  const { user, signOut, isAdmin } = useAuth();
+  const items = isAdmin
+    ? [...navItems, { to: '/admin', label: 'Painel Admin', icon: ShieldCheck }]
+    : navItems;
 
   const handleClick = () => {
     onNavigate?.();
@@ -58,7 +62,7 @@ export function SidebarMobileContent({ onNavigate }: SidebarMobileContentProps) 
 
       {/* Navigation */}
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        {navItems.map((item) => (
+        {items.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}

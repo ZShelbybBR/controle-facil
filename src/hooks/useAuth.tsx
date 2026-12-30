@@ -1,13 +1,19 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, setRememberMe } from '@/lib/supabase';
 
 export { supabase };
 
+export const BLOCKED_MESSAGE =
+  'Sua conta está bloqueada. Entre em contato com o suporte para mais informações.';
+
+
 interface AuthContextType {
   session: Session | null;
   user: { id: string; email: string; name?: string; avatar_url?: string } | null;
   loading: boolean;
+  /** Admin flag from profiles.is_admin (set by migration 012) */
+  isAdmin: boolean;
   signIn: (email: string, password: string, remember?: boolean) => Promise<{ error?: string }>;
   signUp: (email: string, password: string) => Promise<{ error?: string }>;
   signInWithGoogle: (remember?: boolean) => Promise<{ error?: string }>;
@@ -20,6 +26,9 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
+  // id of the user whose profile flags were loaded (avoids a flash of content)
+  const [profileFor, setProfileFor] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -34,6 +43,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
+  const userId = session?.user?.id;
+
+  const loadProfileFlags = useCallback(async (id: string) => {
+    // select('*') so it still works before migration 012 adds the columns
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', id).maybeSingle();
+    if (error) console.error('[useAuth] profile flags error:', error);
+    if (data?.is_blocked === true) {
+      sessionStorage.setItem('cf-auth-message', BLOCKED_MESSAGE);
+      setIsAdmin(false);
+      await supabase.auth.signOut();
+      return;
+    }
+    setIsAdmin(data?.is_admin === true);
+    setProfileFor(id);
+  }, []);
+
+  useEffect(() => {
+    if (!userId) {
+      setIsAdmin(false);
+      setProfileFor(null);
+      return;
+    }
+    loadProfileFlags(userId).catch((err) => {
+      console.error('[useAuth] profile flags failed:', err);
+      setProfileFor(userId); // carry on as a regular user
+    });
+  }, [userId, loadProfileFlags]);
+
+  const profileLoading = !!userId && profileFor !== userId;
+
   const user = session?.user
     ? {
         id: session.user.id,
@@ -46,6 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (email: string, password: string, remember = true) => {
     setRememberMe(remember);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error && /banned/i.test(error.message)) return { error: BLOCKED_MESSAGE };
     return { error: error?.message };
   };
 
@@ -82,7 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session, user, loading, signIn, signUp, signInWithGoogle, signInWithDrive, signOut }}>
+    <AuthContext.Provider value={{ session, user, loading: loading || profileLoading, isAdmin, signIn, signUp, signInWithGoogle, signInWithDrive, signOut }}>
       {children}
     </AuthContext.Provider>
   );

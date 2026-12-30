@@ -14,6 +14,13 @@ import { PricingPage } from '@/pages/PricingPage';
 import { TermsPage } from '@/pages/TermsPage';
 import { PrivacyPage } from '@/pages/PrivacyPage';
 import ScheduledTransactionsPage from '@/pages/ScheduledTransactionsPage';
+import { AdminPage } from '@/pages/AdminPage';
+
+function AdminRoute({ children }: { children: React.ReactNode }) {
+  const { isAdmin } = useAuth();
+  if (!isAdmin) return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
@@ -81,6 +88,14 @@ function AppRoutes() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/scheduled" element={<ScheduledTransactionsPage />} />
         <Route path="/guide" element={<GuidePage />} />
+        <Route
+          path="/admin"
+          element={
+            <AdminRoute>
+              <AdminPage />
+            </AdminRoute>
+          }
+        />
       </Route>
 
       {/* Catch all */}
@@ -98,5 +113,3 @@ export default function App() {
     </BrowserRouter>
   );
 }
-// force redeploy
-// trigger redeploy 1783563700

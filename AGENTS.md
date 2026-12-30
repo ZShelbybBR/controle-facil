@@ -140,6 +140,37 @@ saldo da carteira correspondente, nos dois sentidos (débito e reversão). Após
 **Causa raiz**: `confirmSchedule` não chamava `updateWalletBalance`.
 **Correção**: Adicionar `updateWalletBalance` após criar transação.
 
+### REGRA #11 — Saldo SEMPRE via `adjustWalletBalance` (src/lib/wallets.ts)
+Toda mudança de saldo usa `adjustWalletBalance(walletId, delta)`. Ele chama o RPC atômico
+`adjust_wallet_balance` (migração 011) e só cai no fetch+update se o RPC NÃO EXISTIR
+(códigos PGRST202/42883). Qualquer outro erro é LANÇADO — nunca engolido (lição do BUG #9).
+NÃO voltar para fetch+update direto: dois lançamentos seguidos sobrescreviam um ao outro.
+- Criar transação: se o saldo falhar, a transação é apagada (rollback).
+- Excluir: reverte o saldo ANTES de apagar; se apagar falhar, reaplica.
+- Editar: trocar a conta para "Nenhum" (null) também devolve o saldo.
+
+### REGRA #12 — Cartão de crédito
+- `wallets.balance` do cartão = −(fatura). Gastou R$100 → −100. Limite disponível = `credit_limit + balance`.
+- No cadastro do cartão o campo é "Fatura atual" (positivo, salvo negativo). O limite vai em `credit_limit`.
+- Pagar fatura: `payCreditCardBill(card, conta, valor)` → RPC `pay_credit_card_bill` (migração 011):
+  tira da conta escolhida e devolve ao cartão numa operação só, registra em `credit_card_payments`.
+  Pagamento de fatura NÃO é receita nem despesa (as compras já contaram como despesa).
+- Saldo Total / "Saldo em contas" = todas as carteiras menos cartão de crédito (débito conta).
+- Helpers: `creditCardInfo`, `walletTotals` em src/lib/wallets.ts.
+
+### REGRA #13 — Painel admin e planos (migração 012)
+- `profiles.is_admin / is_blocked / admin_notes`; planos em `plan_type` ('free'|'pro'|'premium') + `plan_expires_at`.
+- Trigger `protect_profile_admin_fields`: usuário comum NÃO altera plano/admin/bloqueio do próprio perfil.
+  Liberado para admin, SQL Editor/service role e chamadas sem login (webhook Lastlink → `admin_update_user_plan`).
+- Painel em `/admin` (AdminPage) usa os RPCs `admin_list_users`, `admin_update_user`, `admin_set_user_blocked`.
+- Bloquear também bane o login no Supabase Auth (`banned_until`).
+
+### Outras convenções novas
+- Valores em tela sempre com `formatCurrency` (respeita o botão de olho/ocultar valores).
+  Componentes que mostram valores chamam `usePrivacy()` para re-renderizar ao alternar.
+- Login: "Continuar conectado" (src/lib/supabase.ts → `setRememberMe`). Use sempre o cliente de `@/lib/supabase`.
+- Nunca coloque chaves/tokens no código (o repositório é público). Use variáveis de ambiente.
+
 ## Arquitetura de Componentes
 
 ### Páginas
@@ -147,7 +178,8 @@ saldo da carteira correspondente, nos dois sentidos (débito e reversão). Após
 - `TransactionsPage` → TransactionForm (completo) + lista de transações
 - `ReportsPage` → abas: Mensal/Semanal/Anual/Fixas
 - `CategoriesPage` → CRUD de categorias + toggle fixed expense
-- `WalletsPage` → CRUD de carteiras
+- `CartoesBancosPage` (/wallets) → CRUD de carteiras + fatura/limite/pagar fatura dos cartões
+- `AdminPage` (/admin) → painel admin (só is_admin)
 - `ScheduledPage` → CRUD de agendamentos (UNIFICADO: é agora a página oficial de Despesas Fixas — únicas e recorrentes, com Pagar/Editar/Apagar)
 - `SettingsPage` → configurações, push, plano
 - `ProfilePage` → dados do perfil
