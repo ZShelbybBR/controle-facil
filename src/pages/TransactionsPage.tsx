@@ -1,19 +1,19 @@
 import { usePrivacy } from '@/hooks/usePrivacy';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { usePlan } from '@/hooks/usePlan';
 import { useWallets } from '@/hooks/useWallets';
 import { useAuth } from '@/hooks/useAuth';
 import { PlanBanner } from '@/components/PlanBanner';
-import { formatCurrency, formatDate, cn } from '@/lib/utils';
+import { formatCurrency, cn } from '@/lib/utils';
 import { exportTransactionsToCSV } from '@/lib/export';
 import type { Transaction } from '@/types';
 import { TransactionForm } from '@/components/transactions/TransactionForm';
 import type { TransactionFormData } from '@/components/transactions/TransactionForm';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -28,7 +28,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Plus, Pencil, Trash2, Loader2, ArrowDownLeft, ArrowUpRight, Wallet, TrendingDown, TrendingUp, Download, FileText } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Download,
+  Loader2,
+  Paperclip,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Wallet as WalletIcon,
+} from 'lucide-react';
+import { format, isToday, isYesterday, parseISO } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 
 /* ─── helpers ─── */
 
@@ -51,6 +67,14 @@ function formatMonthLabel(month: string): string {
   return date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 }
 
+function dayLabel(date: string): string {
+  const d = parseISO(date);
+  if (isToday(d)) return 'Hoje';
+  if (isYesterday(d)) return 'Ontem';
+  const label = format(d, "EEEE, d 'de' MMMM", { locale: ptBR });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 /* ─── main component ─── */
 
 export function TransactionsPage() {
@@ -67,7 +91,7 @@ export function TransactionsPage() {
   } = useTransactions();
 
   const { categories, fetchCategories } = useCategories();
-  const { fetchWallets } = useWallets();
+  const { wallets, fetchWallets } = useWallets();
   const { user } = useAuth();
   const { canCreateTransaction, refresh: refreshPlan } = usePlan(user?.id);
 
@@ -75,6 +99,8 @@ export function TransactionsPage() {
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all');
   const [filterCategoryId, setFilterCategoryId] = useState<string>('');
   const [filterMonth, setFilterMonth] = useState<string>(getCurrentMonth());
+  const [filterWalletId, setFilterWalletId] = useState<string>('');
+  const [search, setSearch] = useState('');
 
   // dialogs
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -86,7 +112,8 @@ export function TransactionsPage() {
   /* fetch categories on mount */
   useEffect(() => {
     fetchCategories();
-  }, [fetchCategories]);
+    fetchWallets();
+  }, [fetchCategories, fetchWallets]);
 
   /* build filters and fetch transactions */
   const applyFilters = useCallback(() => {
@@ -183,6 +210,34 @@ export function TransactionsPage() {
     return categories.find((c) => c.id === tx.category_id) ?? null;
   }
 
+  const walletById = useMemo(() => new Map(wallets.map((w) => [w.id, w])), [wallets]);
+
+  // Wallet and text filters run on the already-loaded month
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      if (filterWalletId && tx.wallet_id !== filterWalletId) return false;
+      if (!q) return true;
+      const cat = tx.category?.name ?? categories.find((c) => c.id === tx.category_id)?.name ?? '';
+      return (tx.description ?? '').toLowerCase().includes(q) || cat.toLowerCase().includes(q);
+    });
+  }, [transactions, filterWalletId, search, categories]);
+
+  const groups = useMemo(() => {
+    const out: { date: string; net: number; items: Transaction[] }[] = [];
+    for (const tx of visible) {
+      const last = out[out.length - 1];
+      const delta = tx.type === 'income' ? tx.amount : -tx.amount;
+      if (last && last.date === tx.date) {
+        last.items.push(tx);
+        last.net += delta;
+      } else {
+        out.push({ date: tx.date, net: delta, items: [tx] });
+      }
+    }
+    return out;
+  }, [visible]);
+
   /* ─── render ─── */
 
   function handleExportCSV() {
@@ -196,39 +251,88 @@ export function TransactionsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Plan Banner */}
+    <div className="space-y-5">
       <PlanBanner />
 
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Transações</h1>
-          <p className="text-muted-foreground">Gerencie suas receitas e despesas</p>
+          <h1 className="text-2xl font-bold tracking-tight">Transações</h1>
+          <div className="mt-1 flex items-center gap-1">
+            <Button variant="ghost" size="icon-sm" onClick={() => changeMonth(-1)} aria-label="Mês anterior">
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="min-w-[130px] text-center text-sm font-medium first-letter:uppercase">
+              {formatMonthLabel(filterMonth)}
+            </span>
+            <Button variant="ghost" size="icon-sm" onClick={() => changeMonth(1)} aria-label="Próximo mês">
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={handleExportCSV} className="gap-2">
             <Download className="h-4 w-4" />
-            CSV
+            <span className="hidden sm:inline">Exportar</span> CSV
           </Button>
-          <Button onClick={openCreate} className="bg-indigo-600 hover:bg-indigo-700 gap-2">
+          <Button onClick={openCreate} className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2">
             <Plus className="h-4 w-4" />
-            Nova Transação
+            Nova
           </Button>
         </div>
       </div>
 
-      {/* Error */}
       {error && (
-        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-700">
-          {error}
-        </div>
+        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-700">{error}</div>
       )}
 
-      {/* Filter bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        {/* Type toggle */}
-        <div className="flex rounded-lg border bg-muted p-0.5">
+      {/* Month summary */}
+      <Card>
+        <CardContent className="grid grid-cols-3 divide-x p-0">
+          <div className="p-3 sm:p-4 min-w-0">
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Entradas
+            </p>
+            <p className="mt-0.5 text-sm sm:text-xl font-bold tracking-tight text-emerald-600 break-words">
+              {formatCurrency(stats.total_income)}
+            </p>
+          </div>
+          <div className="p-3 sm:p-4 min-w-0">
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <TrendingDown className="h-3.5 w-3.5 text-red-600" /> Saídas
+            </p>
+            <p className="mt-0.5 text-sm sm:text-xl font-bold tracking-tight text-red-600 break-words">
+              {formatCurrency(stats.total_expense)}
+            </p>
+          </div>
+          <div className="p-3 sm:p-4 min-w-0">
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <WalletIcon className="h-3.5 w-3.5 text-indigo-600" /> Resultado
+            </p>
+            <p
+              className={cn(
+                'mt-0.5 text-sm sm:text-xl font-bold tracking-tight break-words',
+                stats.balance >= 0 ? 'text-foreground' : 'text-red-600',
+              )}
+            >
+              {formatCurrency(stats.balance)}
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Filters */}
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="relative lg:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar lançamento..."
+            className="pl-9"
+          />
+        </div>
+        <div className="flex rounded-lg border bg-muted p-0.5 self-start">
           {(['all', 'income', 'expense'] as const).map((t) => (
             <button
               key={t}
@@ -236,21 +340,22 @@ export function TransactionsPage() {
               onClick={() => setFilterType(t)}
               className={cn(
                 'rounded-md px-3 py-1.5 text-xs font-medium transition-all',
-                filterType === t
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground',
+                filterType === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {t === 'all' ? 'Todas' : t === 'income' ? 'Entradas' : 'Saídas'}
             </button>
           ))}
         </div>
-
-        {/* Category filter */}
-        <div className="flex-1">
-          <Select value={filterCategoryId || undefined} onValueChange={(v) => setFilterCategoryId(v === '__all__' ? '' : (v ?? ''))}>
-            <SelectTrigger className="w-full sm:w-56">
-              <SelectValue placeholder="Todas as categorias" />
+        <div className="grid grid-cols-2 gap-2 lg:flex">
+          <Select value={filterCategoryId || '__all__'} onValueChange={(v) => setFilterCategoryId(v === '__all__' ? '' : (v ?? ''))}>
+            <SelectTrigger className="w-full lg:w-52">
+              <SelectValue>
+                {(v: string) => {
+                  const c = categories.find((x) => x.id === v);
+                  return c ? `${c.icon} ${c.name}` : 'Todas as categorias';
+                }}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all__">Todas as categorias</SelectItem>
@@ -264,194 +369,144 @@ export function TransactionsPage() {
               ))}
             </SelectContent>
           </Select>
-        </div>
-
-        {/* Month selector */}
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon-sm" onClick={() => changeMonth(-1)}>
-            ‹
-          </Button>
-          <span className="min-w-[140px] text-center text-sm font-medium">
-            {formatMonthLabel(filterMonth)}
-          </span>
-          <Button variant="outline" size="icon-sm" onClick={() => changeMonth(1)}>
-            ›
-          </Button>
+          <Select value={filterWalletId || '__all__'} onValueChange={(v) => setFilterWalletId(v === '__all__' ? '' : (v ?? ''))}>
+            <SelectTrigger className="w-full lg:w-52">
+              <SelectValue>
+                {(v: string) => wallets.find((w) => w.id === v)?.name ?? 'Todas as contas'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Todas as contas</SelectItem>
+              {wallets.map((w) => (
+                <SelectItem key={w.id} value={w.id}>
+                  {w.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="flex items-center gap-4 p-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-green-50 dark:bg-green-950">
-              <TrendingUp className="h-6 w-6 text-green-600" />
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Entradas</p>
-              <p className="text-lg font-bold text-green-600">{formatCurrency(stats.total_income)}</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="flex items-center gap-4 p-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 dark:bg-red-950">
-              <TrendingDown className="h-6 w-6 text-red-600" />
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Saídas</p>
-              <p className="text-lg font-bold text-red-600">{formatCurrency(stats.total_expense)}</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="flex items-center gap-4 p-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950">
-              <Wallet className="h-6 w-6 text-indigo-600" />
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Saldo</p>
-              <p className={cn('text-lg font-bold', stats.balance >= 0 ? 'text-green-600' : 'text-red-600')}>
-                {formatCurrency(stats.balance)}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Loading */}
       {loading && transactions.length === 0 && (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
         </div>
       )}
 
-      {/* Empty state */}
       {!loading && transactions.length === 0 && (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
-              <Wallet className="h-8 w-8 text-muted-foreground" />
-            </div>
-            <h3 className="text-lg font-semibold">Nenhuma transação encontrada</h3>
+            <div className="mb-4 text-5xl">🧾</div>
+            <h3 className="text-lg font-semibold">Nenhum lançamento neste mês</h3>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-              Adicione sua primeira transação clicando no botão &quot;+ Nova Transação&quot; acima.
+              Registre uma receita ou despesa para ela aparecer aqui.
             </p>
-            <Button onClick={openCreate} className="mt-4 bg-indigo-600 hover:bg-indigo-700 gap-2">
+            <Button onClick={openCreate} className="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white gap-2">
               <Plus className="h-4 w-4" />
-              Nova Transação
+              Nova transação
             </Button>
           </CardContent>
         </Card>
       )}
 
-      {/* Transaction list */}
-      {transactions.length > 0 && (
-        <Card>
-          <CardContent className="divide-y p-0">
-            {transactions.map((tx) => {
-              const cat = getCategoryForTransaction(tx);
-              const isIncome = tx.type === 'income';
+      {transactions.length > 0 && visible.length === 0 && (
+        <p className="py-10 text-center text-sm text-muted-foreground">
+          Nenhum lançamento encontrado com esses filtros.
+        </p>
+      )}
 
-              return (
-                <div
-                  key={tx.id}
-                  className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
-                >
-                  {/* Category icon */}
-                  <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg"
-                    style={{
-                      backgroundColor: (cat?.color ?? '#6b7280') + '22',
-                      border: `2px solid ${(cat?.color ?? '#6b7280')}44`,
-                    }}
-                  >
-                    {cat?.icon ?? '📌'}
-                  </div>
-
-                  {/* Info */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-medium">{tx.description}</p>
-                      <Badge variant="secondary" className="text-[10px] shrink-0">
-                        {cat?.name ?? 'Sem categoria'}
-                      </Badge>
-                      {tx.bill_due_date && (
-                        <Badge variant="outline" className="text-[10px] shrink-0 bg-amber-50 text-amber-700 border-amber-300">
-                          Venc: {new Date(tx.bill_due_date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
-                        </Badge>
-                      )}
-                      {tx.receipt_url && (
-                        <Badge variant="outline" className="text-[10px] shrink-0 gap-1">
-                          <FileText className="h-2.5 w-2.5" />
-                          Comprovante
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted-foreground">{formatDate(tx.date)}</p>
-                  </div>
-                  {/* Receipt thumbnail */}
-                  {tx.receipt_url && (
-                    <button
-                      type="button"
-                      onClick={() => setReceiptPreview(tx.receipt_url!)}
-                      className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-dashed border-indigo-300 hover:border-indigo-500 transition-colors"
-                    >
-                      {tx.receipt_url.toLowerCase().endsWith('.pdf') ? (
-                        <div className="flex h-full w-full items-center justify-center bg-red-50 dark:bg-red-950">
-                          <FileText className="h-5 w-5 text-red-500" />
-                        </div>
-                      ) : (
-                        <img
-                          src={tx.receipt_url}
-                          alt="Comprovante"
-                          className="h-full w-full object-cover"
-                        />
-                      )}
-                    </button>
-                  )}
-
-                  {/* Amount */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={cn(
-                        'text-sm font-bold tabular-nums',
-                        isIncome ? 'text-green-600' : 'text-red-600',
-                      )}
-                    >
-                      {isIncome ? '+' : '-'} {formatCurrency(tx.amount)}
-                    </span>
-                    {isIncome ? (
-                      <ArrowDownLeft className="h-4 w-4 text-green-500" />
-                    ) : (
-                      <ArrowUpRight className="h-4 w-4 text-red-500" />
-                    )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => openEdit(tx)}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50"
-                      onClick={() => setDeleteTarget(tx)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+      {/* Transactions grouped by day */}
+      {groups.length > 0 && (
+        <Card className="gap-0 overflow-hidden py-0">
+          <CardContent className="p-0">
+            {groups.map((g) => (
+              <div key={g.date}>
+                <div className="sticky top-0 z-[1] flex items-center justify-between gap-2 border-b bg-muted/60 px-4 py-2 text-xs backdrop-blur">
+                  <span className="font-medium text-muted-foreground">{dayLabel(g.date)}</span>
+                  <span className={cn('font-medium tabular-nums', g.net >= 0 ? 'text-emerald-600' : 'text-muted-foreground')}>
+                    {g.net >= 0 ? '+' : '−'} {formatCurrency(Math.abs(g.net))}
+                  </span>
                 </div>
-              );
-            })}
+                <div className="divide-y">
+                  {g.items.map((tx) => {
+                    const cat = getCategoryForTransaction(tx);
+                    const isIncome = tx.type === 'income';
+                    const wallet = tx.wallet_id ? walletById.get(tx.wallet_id) : undefined;
+                    return (
+                      <div
+                        key={tx.id}
+                        className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+                      >
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg"
+                          style={{ backgroundColor: (cat?.color ?? '#6b7280') + '22' }}
+                        >
+                          {cat?.icon ?? (isIncome ? '💰' : '💸')}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openEdit(tx)}
+                          className="min-w-0 flex-1 text-left"
+                          aria-label={`Editar ${tx.description}`}
+                        >
+                          <p className="truncate text-sm font-medium">{tx.description}</p>
+                          <p className="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
+                            <span className="truncate">
+                              {cat?.name ?? 'Sem categoria'}
+                              {wallet ? ` · ${wallet.name}` : ''}
+                            </span>
+                            {wallet?.type === 'credit_card' && <CreditCard className="h-3 w-3 shrink-0" />}
+                            {tx.bill_due_date && (
+                              <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                vence {new Date(tx.bill_due_date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                              </span>
+                            )}
+                          </p>
+                        </button>
+
+                        {tx.receipt_url && (
+                          <button
+                            type="button"
+                            onClick={() => setReceiptPreview(tx.receipt_url!)}
+                            className="shrink-0 rounded-md p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950"
+                            aria-label="Ver comprovante"
+                            title="Ver comprovante"
+                          >
+                            <Paperclip className="h-4 w-4" />
+                          </button>
+                        )}
+
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 md:flex-row md:items-center md:gap-2">
+                          <span
+                            className={cn(
+                              'text-sm font-semibold tabular-nums',
+                              isIncome ? 'text-emerald-600' : 'text-foreground',
+                            )}
+                          >
+                            {isIncome ? '+' : '−'} {formatCurrency(tx.amount)}
+                          </span>
+                          <div className="flex gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+                            <Button variant="ghost" size="icon" className="h-7 w-7 md:h-8 md:w-8" onClick={() => openEdit(tx)} aria-label="Editar">
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 md:h-8 md:w-8 text-red-500 hover:text-red-600 hover:bg-red-50"
+                              onClick={() => setDeleteTarget(tx)}
+                              aria-label="Excluir"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </CardContent>
         </Card>
       )}
