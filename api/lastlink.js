@@ -12,9 +12,27 @@ const PRODUCT_PLANS = {
 /** Days of access granted per confirmed payment (monthly plan + grace) */
 const ACCESS_DAYS = 35;
 
+/** Lastlink event codes seen in real webhooks (lowercased) */
+const KNOWN_EVENTS = {
+  purchase_order_confirmed: 'activate',
+  recurrent_payment: 'activate',
+  product_access_started: 'activate',
+  subscription_renewed: 'activate',
+  payment_refund: 'cancel',
+  payment_chargeback: 'cancel',
+  subscription_canceled: 'cancel',
+  product_access_ended: 'cancel',
+  refund_requested: 'ignore',
+  purchase_request_confirmed: 'ignore',
+  purchase_request_canceled: 'ignore',
+  purchase_request_expired: 'ignore',
+  abandoned_cart: 'ignore',
+  subscription_renewal_pending: 'ignore',
+};
+
 const IGNORE_RE = /fail|refused|denied|declined|recusad|request|created|abandon|pending|waiting|generated|expiring|aguardando|gerad|criad|pendente/i;
-const CANCEL_RE = /refund|chargeback|cancel|expired|overdue|revoked|reembols|estorn|cancelad|expirad|atrasad/i;
-const ACTIVATE_RE = /recurr|confirmed|approved|paid|complet|renew|active|aprovad|pago|confirmad|renovad|ativ/i;
+const CANCEL_RE = /access_ended|encerrad|refund|chargeback|cancel|expired|overdue|revoked|reembols|estorn|cancelad|expirad|atrasad/i;
+const ACTIVATE_RE = /access_started|liberad|recurr|confirmed|approved|paid|complet|renew|active|aprovad|pago|confirmad|renovad|ativ/i;
 
 /** Finds the first value whose key matches (case-insensitive), depth-first */
 function findKey(obj, test, depth = 0) {
@@ -58,9 +76,11 @@ export function decide(body) {
 
   let action = 'ignore';
   if (!isTest && event) {
-    if (CANCEL_RE.test(event)) action = 'cancel';
-    else if (IGNORE_RE.test(event)) action = 'ignore';
-    else if (ACTIVATE_RE.test(event)) action = plan ? 'activate' : 'ignore';
+    const known = KNOWN_EVENTS[event.toLowerCase()];
+    // ignore words win: "Refund_Requested" / "Purchase_Request_Canceled" are not final
+    const kind = known ?? (IGNORE_RE.test(event) ? 'ignore' : CANCEL_RE.test(event) ? 'cancel' : ACTIVATE_RE.test(event) ? 'activate' : 'ignore');
+    if (kind === 'cancel') action = 'cancel';
+    else if (kind === 'activate') action = plan ? 'activate' : 'ignore';
   }
   const expiresAt = action === 'activate' ? new Date(Date.now() + ACCESS_DAYS * 864e5).toISOString() : null;
   return { event, isTest, email, plan, action, expiresAt };
