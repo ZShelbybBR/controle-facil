@@ -14,7 +14,7 @@ const ACCESS_DAYS = 35;
 
 const IGNORE_RE = /fail|refused|denied|declined|recusad|request|created|abandon|pending|waiting|generated|expiring|aguardando|gerad|criad|pendente/i;
 const CANCEL_RE = /refund|chargeback|cancel|expired|overdue|revoked|reembols|estorn|cancelad|expirad|atrasad/i;
-const ACTIVATE_RE = /recurr|confirmed|approved|paid|complete|renew|active|aprovad|pago|confirmad|renovad|ativ/i;
+const ACTIVATE_RE = /recurr|confirmed|approved|paid|complet|renew|active|aprovad|pago|confirmad|renovad|ativ/i;
 
 /** Finds the first value whose key matches (case-insensitive), depth-first */
 function findKey(obj, test, depth = 0) {
