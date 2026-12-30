@@ -4,6 +4,7 @@ import {
   startOfWeek,
   endOfWeek,
   startOfMonth,
+  subMonths,
   endOfMonth,
   startOfYear,
   endOfYear,
@@ -230,6 +231,20 @@ export function useDashboard() {
       isWithinInterval(parseISO(t.date), { start: monthStart, end: monthEnd })
     );
 
+    // Rolling last 6 months (not the calendar year)
+    const last6Months: MonthlyStats[] = Array.from({ length: 6 }, (_, i) => {
+      const m = subMonths(startOfMonth(new Date()), 5 - i);
+      const mEnd = endOfMonth(m);
+      let income = 0;
+      let expense = 0;
+      for (const t of transactions) {
+        if (!isWithinInterval(parseISO(t.date), { start: m, end: mEnd })) continue;
+        if (t.type === 'income') income += t.amount;
+        else expense += t.amount;
+      }
+      return { month: MONTH_NAMES[m.getMonth()], income, expense, balance: income - expense };
+    });
+
     const recentTransactions = [...transactions]
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 10);
@@ -241,6 +256,7 @@ export function useDashboard() {
       categoryBreakdown,
       recentTransactions,
       monthTransactions,
+      last6Months,
       fixedVsVariable,
     };
   }, [transactions]);

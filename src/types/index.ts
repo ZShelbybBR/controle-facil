@@ -133,6 +133,8 @@ export interface DashboardData {
   recentTransactions: Transaction[];
   /** All transactions dated in the current month */
   monthTransactions: Transaction[];
+  /** Rolling last 6 months, oldest first */
+  last6Months: MonthlyStats[];
   fixedVsVariable: {
     fixed: number;
     variable: number;
