@@ -92,3 +92,45 @@ export function useAdminUsers() {
 
   return { users, loading, error, fetchUsers, setBlocked, updateUser };
 }
+
+export interface LastlinkEvent {
+  id: string;
+  event: string | null;
+  email: string | null;
+  plan_type: PlanType | null;
+  action: 'activate' | 'cancel' | 'ignore' | string | null;
+  result: { success?: boolean; old_plan?: string | null; new_plan?: string | null; error?: string } | null;
+  created_at: string;
+}
+
+/** Lastlink webhook history (table from migration 013; admins can read it) */
+export function useLastlinkEvents() {
+  const [events, setEvents] = useState<LastlinkEvent[]>([]);
+  const [available, setAvailable] = useState(true);
+
+  const fetchEvents = useCallback(async () => {
+    const since = new Date();
+    since.setMonth(since.getMonth() - 6, 1);
+    const { data, error } = await supabase
+      .from('lastlink_events')
+      .select('id, event, email, plan_type, action, result, created_at')
+      .neq('action', 'ignore')
+      .gte('created_at', since.toISOString())
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error) {
+      // table missing (migration 013 not run) → hide the section quietly
+      console.error('[useLastlinkEvents] fetch error:', error);
+      setAvailable(false);
+      return;
+    }
+    setAvailable(true);
+    setEvents((data ?? []) as LastlinkEvent[]);
+  }, []);
+
+  useEffect(() => {
+    fetchEvents();
+  }, [fetchEvents]);
+
+  return { events, available, fetchEvents };
+}
