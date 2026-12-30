@@ -1,18 +1,16 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import type { Session } from '@supabase/supabase-js';
+import { supabase, setRememberMe } from '@/lib/supabase';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-
-export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+export { supabase };
 
 interface AuthContextType {
   session: Session | null;
   user: { id: string; email: string; name?: string; avatar_url?: string } | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error?: string }>;
+  signIn: (email: string, password: string, remember?: boolean) => Promise<{ error?: string }>;
   signUp: (email: string, password: string) => Promise<{ error?: string }>;
-  signInWithGoogle: () => Promise<{ error?: string }>;
+  signInWithGoogle: (remember?: boolean) => Promise<{ error?: string }>;
   signInWithDrive: () => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
 }
@@ -45,7 +43,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     : null;
 
-  const signIn = async (email: string, password: string) => {
+  const signIn = async (email: string, password: string, remember = true) => {
+    setRememberMe(remember);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return { error: error?.message };
   };
@@ -55,7 +54,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: error?.message };
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (remember = true) => {
+    setRememberMe(remember);
     const origin = window.location.origin;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
